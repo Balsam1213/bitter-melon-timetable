@@ -1,0 +1,107 @@
+name: v1.7.2 signed test APK
+on:
+  push:
+    branches: [codex/v172-signed-test]
+
+permissions:
+  contents: read
+
+jobs:
+  signed-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::缺少 ANDROID_KEYSTORE_BASE64 Secret，正式签名无法进行（配置方法见 docs/06-release-checklist.md）"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/keystore.jks"
+          cat > keystore.properties <<EOF
+          storeFile=$GITHUB_WORKSPACE/keystore.jks
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+
+      - name: Grant execute permission to gradlew
+        run: chmod +x gradlew
+
+      - name: Lint
+        run: ./gradlew :app:lintDebug --stacktrace
+
+      - name: Detekt
+        run: ./gradlew :app:detektMain --stacktrace
+
+      - name: Unit tests
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+
+      - name: Assemble release（正式签名 + ABI 拆分）
+        run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Verify APK signature matches keystore（防静默回退 debug 签名）
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          # 两侧指纹统一归一化为无冒号大写 hex 再比对
+          APK_RAW=$("${ANDROID_HOME}/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" \
+            verify --print-certs app/build/outputs/apk/release/app-arm64-v8a-release.apk 2>/dev/null \
+            | grep -m1 "SHA-256 digest")
+          echo "apksigner raw: $APK_RAW"
+          APK_CERT=$(echo "$APK_RAW" | sed 's/.*digest: *//' | tr -d '[:space:]' | tr 'a-f' 'A-F')
+          KS_RAW=$(keytool -list -v -keystore "$GITHUB_WORKSPACE/keystore.jks" \
+            -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" 2>/dev/null \
+            | grep -m1 "SHA256:")
+          echo "keytool raw: $KS_RAW"
+          KS_CERT=$(echo "$KS_RAW" | sed 's/.*SHA256: *//' | tr -d ' :' | tr 'a-f' 'A-F')
+          echo "keystore: $KS_CERT"
+          echo "apk:      $APK_CERT"
+          if [ -z "$APK_CERT" ] || [ -z "$KS_CERT" ] || [ "$KS_CERT" != "$APK_CERT" ]; then
+            echo "::error::APK 签名与 keystore 不一致，中止发版"
+            exit 1
+          fi
+
+      - name: Verify update certificate continuity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.7.1 --pattern app-arm64-v8a-release.apk --dir "$RUNNER_TEMP/previous"
+          SIGNER="${ANDROID_HOME}/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner"
+          cert() {
+            "$SIGNER" verify --print-certs "$1" | awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print $2}'
+          }
+          previous=$(cert "$RUNNER_TEMP/previous/app-arm64-v8a-release.apk")
+          for apk in app/build/outputs/apk/release/app-{arm64-v8a,universal}-release.apk; do
+            current=$(cert "$apk")
+            test -n "$previous" && test "$previous" = "$current" || {
+              echo "::error::Signing certificate differs from v1.7.1: $apk"
+              exit 1
+            }
+          done
+          echo "Verified v1.7.1 signing certificate SHA-256: $previous"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bitter-melon-v1.7.2-signed-test
+          path: |
+            app/build/outputs/apk/release/app-arm64-v8a-release.apk
+            app/build/outputs/apk/release/app-universal-release.apk
+          if-no-files-found: error
+          retention-days: 7
