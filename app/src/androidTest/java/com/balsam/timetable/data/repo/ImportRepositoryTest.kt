@@ -1,5 +1,6 @@
 package com.balsam.timetable.data.repo
 
+import android.database.sqlite.SQLiteException
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -243,5 +244,91 @@ class ImportRepositoryTest {
             // 目标学期不存在 → 整个事务回滚
         }
         assertEquals(2, courseCount())
+    }
+
+    @Test
+    fun 删除节次列出跨节和后续课程且只在成功后通知() = runBlocking {
+        repo.importEntries(semesterId, listOf(entry("跨节课"), entry("后续课", start = 4, end = 4)), false)
+        val before = repo.slotsOnce(semesterId)
+        var notifications = 0
+        repo.onDataChanged = { notifications++ }
+
+        val result = repo.removeSlot(before[1]) as TimetableRepository.SlotRemoval.Blocked
+        assertEquals(setOf("跨节课", "后续课"), result.courseNames.toSet())
+        assertEquals(before, repo.slotsOnce(semesterId))
+        assertEquals(0, notifications)
+
+        assertEquals(TimetableRepository.SlotRemoval.Removed, repo.removeSlot(before.last()))
+        assertEquals(before.dropLast(1), repo.slotsOnce(semesterId))
+        assertEquals(1, notifications)
+    }
+
+    @Test
+    fun 保存课程写入失败时保留原课程与时间段() = runBlocking {
+        repo.importEntries(semesterId, listOf(entry("原课程")), false)
+        val before = repo.coursesOnce(semesterId)
+        val original = before.single()
+        rejectLessonInsert()
+        repo.onDataChanged = { fail("事务失败不得触发刷新") }
+
+        expectWriteFailure { repo.saveCourse(original.course.copy(name = "新课程"), original.lessons) }
+        assertEquals(before, repo.coursesOnce(semesterId))
+    }
+
+    @Test
+    fun 完整恢复写入失败时回滚学期节次和课程() = runBlocking {
+        repo.importEntries(semesterId, listOf(entry("原课程")), false)
+        val before = repo.exportDoc(semesterId)
+        rejectLessonInsert()
+        repo.onDataChanged = { fail("事务失败不得触发刷新") }
+
+        expectWriteFailure { repo.restoreDoc(semesterId, backupDoc(), replaceAll = true) }
+        assertEquals(before, repo.exportDoc(semesterId))
+    }
+
+    @Test
+    fun 新建学期恢复失败时不留下学期且保留当前学期() = runBlocking {
+        val currentBefore = repo.currentSemesterOnce()
+        rejectLessonInsert()
+        repo.onDataChanged = { fail("事务失败不得触发刷新") }
+
+        expectWriteFailure { repo.restoreDoc(null, backupDoc(), replaceAll = false) }
+        assertEquals(null, repo.semesterByNameAndStart("备份学期", "2027-03-01"))
+        assertEquals(currentBefore, repo.currentSemesterOnce())
+    }
+
+    @Test
+    fun 完整恢复在事务提交后只通知一次() = runBlocking {
+        var notifications = 0
+        repo.onDataChanged = {
+            assertEquals("数据结构", repo.coursesOnce(semesterId).single().course.name)
+            notifications++
+        }
+        repo.restoreDoc(semesterId, backupDoc(), replaceAll = true)
+        assertEquals(1, notifications)
+    }
+
+    @Test
+    fun 无节次的备份恢复到新学期使用默认节次() = runBlocking {
+        val result = repo.restoreDoc(null, backupDoc(slots = emptyList()), replaceAll = false)
+        val restored = checkNotNull(repo.currentSemesterOnce())
+        assertEquals(1, result.importedCourses)
+        assertEquals("备份学期", restored.name)
+        assertEquals(13, repo.slotsOnce(restored.id).size)
+    }
+
+    private fun rejectLessonInsert() {
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER reject_lesson BEFORE INSERT ON lessons BEGIN SELECT RAISE(ABORT, 'test failure'); END",
+        )
+    }
+
+    private suspend fun expectWriteFailure(write: suspend () -> Unit) {
+        try {
+            write()
+            fail("测试触发器应拒绝写入")
+        } catch (expected: SQLiteException) {
+            assertTrue(expected.message.orEmpty().contains("test failure"))
+        }
     }
 }

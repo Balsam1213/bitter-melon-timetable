@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import com.balsam.timetable.remind.scheduleWithFallback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,12 +30,12 @@ object WidgetRefreshScheduler {
         if (triggerAt <= System.currentTimeMillis()) return
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pi = pendingIntent(context)
-        // setAlarmClock 通道不会被 Doze 合批（与课前提醒同源）；无权限时降级 setExact
-        if (Build.VERSION.SDK_INT >= 31 && !am.canScheduleExactAlarms()) {
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
-        } else {
-            am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, pi), pi)
-        }
+        val canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+        scheduleWithFallback(
+            canExact,
+            exact = { am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, pi), pi) },
+            fallback = { am.cancel(pi) },
+        )
     }
 
     private fun pendingIntent(context: Context): PendingIntent =
@@ -53,7 +54,7 @@ class WidgetRefreshReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                Widgets.updateAll(context.applicationContext)
+                com.balsam.timetable.Graph.refreshWidgets()
             } finally {
                 pending.finish()
             }

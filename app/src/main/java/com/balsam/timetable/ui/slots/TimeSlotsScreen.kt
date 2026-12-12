@@ -12,10 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,8 +49,7 @@ import com.balsam.timetable.data.db.TimeSlot
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TimeSlotsScreen(onBack: () -> Unit) {
-    val vm: TimeSlotsViewModel = viewModel()
+fun TimeSlotsScreen(onBack: () -> Unit, vm: TimeSlotsViewModel = viewModel()) {
     val state by vm.ui.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<TimeSlot?>(null) }
 
@@ -101,7 +103,7 @@ fun TimeSlotsScreen(onBack: () -> Unit) {
                             IconButton(onClick = { vm.removeSlot(slot) }) {
                                 Icon(
                                     Icons.Default.Delete,
-                                    contentDescription = "删除",
+                                    contentDescription = "删除第${slot.orderIndex}节",
                                     tint = MaterialTheme.colorScheme.error,
                                 )
                             }
@@ -121,6 +123,20 @@ fun TimeSlotsScreen(onBack: () -> Unit) {
                 vm.updateSlot(slot, start, end)
                 editing = null
             },
+        )
+    }
+
+    if (state.blockedCourseNames.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = vm::dismissBlockedDeletion,
+            title = { Text("暂时不能删除节次") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("删除会改变以下课程的上课时间。请先在「全部课程」调整这些课程的节次。")
+                    state.blockedCourseNames.forEach { Text(it) }
+                }
+            },
+            confirmButton = { TextButton(onClick = vm::dismissBlockedDeletion) { Text("知道了") } },
         )
     }
 }

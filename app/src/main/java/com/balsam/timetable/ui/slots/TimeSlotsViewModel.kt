@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.balsam.timetable.Graph
 import com.balsam.timetable.data.db.Semester
 import com.balsam.timetable.data.db.TimeSlot
+import com.balsam.timetable.data.repo.TimetableRepository.SlotRemoval
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -17,6 +18,7 @@ class TimeSlotsViewModel : ViewModel() {
         val semester: Semester? = null,
         val slots: List<TimeSlot> = emptyList(),
         val saved: Boolean = false,
+        val blockedCourseNames: List<String> = emptyList(),
     )
 
     private val _ui = MutableStateFlow(UiState())
@@ -52,13 +54,20 @@ class TimeSlotsViewModel : ViewModel() {
 
     fun removeSlot(slot: TimeSlot) {
         viewModelScope.launch {
-            repo.removeSlot(slot)
-            reload()
+            when (val result = repo.removeSlot(slot)) {
+                is SlotRemoval.Blocked -> _ui.value = _ui.value.copy(blockedCourseNames = result.courseNames)
+                SlotRemoval.Removed -> reload()
+                SlotRemoval.Missing -> reload(saved = false)
+            }
         }
     }
 
-    private suspend fun reload() {
+    fun dismissBlockedDeletion() {
+        _ui.value = _ui.value.copy(blockedCourseNames = emptyList())
+    }
+
+    private suspend fun reload(saved: Boolean = true) {
         val semester = repo.currentSemesterOnce() ?: return
-        _ui.value = _ui.value.copy(slots = repo.slotsOnce(semester.id), saved = true)
+        _ui.value = _ui.value.copy(semester = semester, slots = repo.slotsOnce(semester.id), saved = saved)
     }
 }

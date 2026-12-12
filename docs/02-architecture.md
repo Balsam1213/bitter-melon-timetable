@@ -79,7 +79,7 @@ app/src/main/java/com/balsam/timetable/
 - 任何节假日写操作后必须 `reschedule()` + 刷新小组件（`HolidayViewModel.onDataChanged`）
 
 ### 4.4 数据变更联动
-`Graph.repository.onDataChanged = { reschedule(); Widgets.updateAll() }`；课程/学期数据变更、设置变更、节假日变更都走这条链路（今日 / 周视图 / 下一节课三个小组件一起刷），防止闹钟/小组件与库内数据脱节。「下一节课」组件另有**定点翻面闹钟**（`WidgetRefreshScheduler`，需求码 1001 独立于提醒的 0..49）：每次数据重建后排「当前课结束 / 下节开课」时刻，触发 → updateAll → 重建数据 → 自动排下一个（自续链）；重启后 BootReceiver 的 updateAll 兜底重排。
+`Graph` 在数据提交后通过 `onDataChanged` 重排课前提醒并刷新三个小组件，两项刷新分别处理失败。提醒重排串行执行。精确闹钟不可用时课前提醒使用 `setAndAllowWhileIdle`。「下一节课」组件精确翻面闹钟使用请求码 1001，权限不足时由系统周期更新和回前台刷新补位。重启、覆盖安装和开启精确闹钟权限后会重新安排。
 
 ### 4.5 导入管线
 所有来源（xlsx/CSV/JSON/OCR/教务网）解析成统一导入模型（`ParsedEntry`，v1.2 起周次为集合）→ `ImportScreen` 预览（逐条勾选可编辑，周次编辑用 `WeeksPicker`，**无效条目由 `ImportPlanner.validate`（公开纯函数）逐条红字标注并默认不勾选**；**条目间时间冲突由 `ImportPlanner.conflictsAmong` 琥珀色标注——同天 + 节次相交 + 周次相交，仅提示不拦截**）→ **`ImportPlanner` 统一校验（星期/节次/周次）、周次收敛、与已有课程完全重复的条目跳过** → `TimetableRepository` 在 `db.withTransaction` 事务里执行入库，返回 `ImportResult`（新增/跳过重复/无效条目），完成反馈逐项展示。**无学期时导入先弹「先建个学期」确认窗（`pendingNewSemester`，预填可改）再入库，不静默拍开学日期**。新导入方式只需实现「来源 → 导入模型」的解析器。解析异常统一经 `friendlyParseError` 翻译成中文。JSON 备份为 v2 双写格式（weeks 为主 + 旧区间字段推导），旧版本 App 可导入。
@@ -95,20 +95,23 @@ Canvas 自绘当前查看周（1080 宽浅色长图、重叠课左右分栏、�
 - 设置项存 DataStore（`text_scale` / `compact_grid` / `color_theme`），枚举字符串名 + `from()` 兜底
 - `GridMetrics.of(TextScale, compact)` 集中生成网格行高与字号：字号档位影响文字（小 10/标准 12/大 14sp 基准），紧凑只压行高（×0.82）与留白，两者正交；WeekContent 的 layout `remember` 必须以 metrics 为 key
 - 主题每档浅/深两套 7 角色配色（primary 系 + secondary 系，其余 Material3 默认）；`TimetableTheme(colorTheme)` 在 MainActivity 最外层应用，`MainViewModel` 暴露 settings（首帧默认紫，加载后切换）
-- 课程色板 / 节假日徽章语义色 / 分享图不随主题；Glance 小组件用系统配色不随主题
+- 课程色板、节假日徽章语义色和分享图独立配色。Glance 小组件跟随应用主题。
 
 ### 4.8 自动备份与从备份恢复（`data/backup/`，v1.3 备份 / v1.5 恢复）
+
+- 系统云备份由两套 Android XML 备份规则关闭。Android 12+ 设备间直迁仍包含课程数据库和 DataStore。
+- 普通导入、课程及时间段保存、节次删除、备份恢复各自通过 Room 事务提交。恢复和导入共用事务内的校验、去重和写入逻辑，提交后只通知一次。恢复无目标学期时，同一事务内新建学期并写入备份。
 - `AutoBackupWorker`（CoroutineWorker）每日周期任务，`Application` 启动按开关 `enqueueUniquePeriodicWork(KEEP)`；设置页可关（cancel）/「立即备份」（one-time 插队）
 - `backupNow` 返回 `BackupOutcome`（Success/NoSemester/Failed）：当前学期 → `exportDoc` → JSON 写 `Documents/苦瓜课表/课程表备份-yyyyMMdd-HHmmss.json`；API 29+ MediaStore（免权限），26–28 应用外部私有目录兜底；序列化与 MediaStore 写入包 runCatching，失败不再让 Worker 静默 FAILED
 - 状态写入 DataStore（`last_backup_time` + `last_backup_ok`）：Success → 时间+ok；NoSemester（新装机属正常）→ 不动状态不误报；Failed → ok=false，设置页三态展示（尚未备份/成功/失败红字+引导手动导出）
 - 滚动保留最近 7 份（按时间倒序删旧；**恢复前快照也计入**）
-- **从备份恢复**（`ui/restore/RestoreScreen`）：`listBackupMetas` 扫描两个存储通道并逐文件 `BackupValidator.parseAndValidate`（版本 > `ExportDoc.CURRENT_VERSION` 拒绝、学期字段校验）→ 预览（时间/学期/数据量）→ 选目标学期与模式 → `TimetableRepository.restoreDoc(semesterId, doc, replaceAll)`：**单个 `db.withTransaction`**（Room 事务可重入，内部复用 `importEntries` 的校验/去重/补节次逻辑）——合并恢复 `replaceAll=false` 不动学期字段；完整恢复 `replaceAll=true` 更新学期字段 + 整体替换节次 + 清空重建课程，任何一步失败整体回滚、原有数据分毫不动
-- **完整恢复前自动快照**：`AutoBackup.writeSnapshot` 把目标学期当前 `exportDoc` 写为 `恢复前快照-<学期名>-yyyyMMdd-HHmmss.json`；**快照写失败直接中止恢复**（不给用户没有退路的覆盖）。无任何学期时（新装直接恢复）先按备份建学期再恢复，无需快照
+- **从备份恢复**（`ui/restore/RestoreScreen`）：`listBackupMetas` 扫描两个存储通道，逐文件校验版本和学期字段。用户预览后选择学期和模式。`restoreDoc` 在单个事务中执行，合并恢复保留学期字段，完整恢复按备份替换学期字段和课程，有节次数据时一并替换。
+- **完整恢复前自动快照**：`AutoBackup.writeSnapshot` 把已有目标学期写为 `恢复前快照-<学期名>-yyyyMMdd-HHmmss.json`。快照写失败直接中止恢复。恢复到新学期时直接事务写入备份。
 
 ## 5. 测试与静态检查
 
 - `app/src/test`（纯逻辑单测，无 Android 依赖）：HolidayLogicTest、WeekLogicTest、WeeksCodecTest、TextParsersTest、RowMapperTest、JsonImporterTest、OcrParserTest、WeekWidgetDataTest、ImportPlannerTest（含 `conflictsAmong` 冲突检测与 `shiftWeeksIntoRange` 平移）、ReminderPlannerTest（含 7×24h 边界：恰好 7 天/超 1 分钟/跨周末/跨月/跨年）、BackupValidatorTest（v1/v2 兼容、版本过新拒绝、字段校验）、HolidaySyncClientTest（镜像 URL https 守门）、SettingsDefaultsTest（节假日预置守门）、TodayLogicTest（今日视图三态/倒计时）、NextClassLogicTest（下一节课跨天/调休/翻面）、XlsxParserTest（ZipOutputStream 现场造最小 xlsx）、UpdateCheckerTest（版本比较/解析/ABI 选包/每日节流 + https 守门）、HomeBannerTest（首页横幅优先级）等（共 198 个）
 - `app/src/androidTest`：MigrationTest（MigrationTestHelper，v3→v4 迁移在真实旧库上验证；schema 存档挂 androidTest assets）、ImportRepositoryTest（in-memory Room：重复导入跳过/无效过滤/节次补行/clearExisting/**restoreDoc 合并恢复/完整恢复/失败回滚**）、**Compose UI 测试（依赖 ui-test-junit4 + `Graph.swapForTest` 换内存库）**：RestoreScreenUiTest（恢复预览/合并执行/完整恢复二次确认）、OnboardingScreenUiTest（向导预填/创建/导入方式/就绪页）、ImportPreviewUiTest（无效与冲突标注、一键平移超界周次、**font_scale 1.5 回归线**）。UI 测试 Screen 需暴露 `vm` 默认参数注入；跑法 `connectedDebugAndroidTest -PdisableSplits`
 - **规则**：动 `WeekLogic` / `WeeksCodec` / `HolidayLogic` / `ReminderPlanner` / `ImportPlanner` / 解析器 / 备份校验 / 小组件数据构建必须先补/改对应单测；数据迁移必须写转换函数单测 + instrumented 迁移测试
-- lint：`:app:lintDebug` 纳入提交自查（错误零容忍）；detekt 因本机仅有 JDK 25/26 而 detekt 1.23.8 CLI 不支持，暂缓（见 TODO）
+- lint 和 Detekt：本地自查与 CI 分别执行 `:app:lintDebug` 和 `:app:detektMain`。
 - 模拟器冒烟：`timetable_test` AVD（x86_64，装 `app-universal-debug.apk`）；涉及 DB 迁移的版本要实测「装旧版 release → 覆盖升级 → 核对数据」；instrumented 测试遇 ABI 安装冲突加 `-PdisableSplits`

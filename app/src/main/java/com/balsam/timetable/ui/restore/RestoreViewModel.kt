@@ -8,6 +8,7 @@ import com.balsam.timetable.data.backup.AutoBackup
 import com.balsam.timetable.data.backup.BackupValidator
 import com.balsam.timetable.data.db.Semester
 import com.balsam.timetable.data.importer.ImportResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -120,26 +121,15 @@ class RestoreViewModel : ViewModel() {
      */
     fun confirmRestore() {
         val state = _ui.value
+        if (state.busy) return
         val meta = state.selected ?: return
         val doc = meta.doc ?: return
         val full = state.mode == Mode.FULL
         viewModelScope.launch {
             _ui.value = state.copy(busy = true, error = null, info = null, result = null)
             try {
-                var targetId = state.targetId
-                var createdNew = false
-                if (targetId == null) {
-                    targetId = repo.createSemester(
-                        name = doc.semester.name,
-                        startDate = doc.semester.startDate,
-                        totalWeeks = doc.semester.totalWeeks,
-                        setCurrent = true,
-                        slots = doc.slots.map { it.start to it.end },
-                    )
-                    createdNew = true
-                    _ui.value = _ui.value.copy(info = "已按备份创建学期「${doc.semester.name}」")
-                }
-                if (full && !createdNew) {
+                val targetId = state.targetId
+                if (full && targetId != null) {
                     val targetName = state.semesters.firstOrNull { it.id == targetId }?.name ?: "当前学期"
                     // 快照失败必须中止：不能在没有退路的情况下清空用户数据
                     val snapshotOk = withContext(Dispatchers.IO) {
@@ -156,7 +146,10 @@ class RestoreViewModel : ViewModel() {
                     _ui.value = _ui.value.copy(info = "已创建恢复前快照，写入「文档 / 苦瓜课表」")
                 }
                 val result = repo.restoreDoc(targetId, doc, replaceAll = full)
-                _ui.value = _ui.value.copy(busy = false, result = result)
+                val info = if (targetId == null) "已按备份创建学期「${doc.semester.name}」" else _ui.value.info
+                _ui.value = _ui.value.copy(busy = false, result = result, info = info)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _ui.value = _ui.value.copy(
                     busy = false,

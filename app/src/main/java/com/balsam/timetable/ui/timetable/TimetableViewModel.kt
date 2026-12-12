@@ -128,13 +128,18 @@ class TimetableViewModel : ViewModel() {
             hasCurrentSemesterCourses,
             bannerRefresh,
         ) { st, lastOk, hasCourses, _ ->
+            val notificationsEnabled = hasNotificationPermission()
             when (pickHomeBanner(
                 reminderEnabled = st.reminderEnabled,
-                reminderBlocked = !hasNotificationPermission() || !canScheduleExactAlarms(),
+                reminderBlocked = !notificationsEnabled || !canScheduleExactAlarms(),
                 lastBackupOk = lastOk,
                 hasCurrentSemesterCourses = hasCourses,
             )) {
-                BannerKind.REMINDER -> HomeBanner(BannerKind.REMINDER, "课前提醒可能不响：通知或精确闹钟权限未就绪，点此去开启")
+                BannerKind.REMINDER -> HomeBanner(
+                    BannerKind.REMINDER,
+                    if (notificationsEnabled) "未开启精确闹钟，课前提醒可能延迟，点此去开启"
+                    else "通知已关闭，无法显示课前提醒，点此去开启",
+                )
                 BannerKind.BACKUP -> HomeBanner(BannerKind.BACKUP, "上次自动备份失败，点此查看备份状态")
                 BannerKind.BACKUP_NEVER -> HomeBanner(BannerKind.BACKUP_NEVER, "本学期的课程还没备份过，点此去设置开启自动备份")
                 null -> null

@@ -23,6 +23,7 @@ class AlarmReceiver : BroadcastReceiver() {
 
                 // 排闹钟后才开启节假日开关/修改节假日列表时，触发时刻再拦一道
                 val settings = Graph.settingsRepository.once()
+                if (!settings.reminderEnabled) return@launch
                 if (settings.holidaySkipEnabled) {
                     val today = java.time.LocalDate.now().toString()
                     if (today in Graph.settingsRepository.holidayDatesOnce()) return@launch
@@ -31,7 +32,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 Notifier.postCourseReminder(context, notifId, courseName, slotText, location, teacher)
 
                 // 触发后重排后续提醒
-                Graph.reminderScheduler.reschedule()
+                Graph.refreshReminders()
             } finally {
                 pending.finish()
             }

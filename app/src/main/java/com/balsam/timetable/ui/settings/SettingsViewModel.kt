@@ -39,12 +39,12 @@ class SettingsViewModel : ViewModel() {
     // 提醒相关设置变更后立即重排闹钟，否则要等下次数据变更/重启才生效
     fun setReminderEnabled(v: Boolean) = viewModelScope.launch {
         settingsRepo.setReminderEnabled(v)
-        Graph.reminderScheduler.reschedule()
+        Graph.refreshReminders()
     }
 
     fun setLeadMinutes(v: Int) = viewModelScope.launch {
         settingsRepo.setLeadMinutes(v.coerceIn(0, 120))
-        Graph.reminderScheduler.reschedule()
+        Graph.refreshReminders()
     }
 
     fun setShowWeekend(v: Boolean) = viewModelScope.launch { settingsRepo.setShowWeekend(v) }
@@ -96,7 +96,7 @@ class SettingsViewModel : ViewModel() {
 
     fun setHolidaySkipEnabled(v: Boolean) = viewModelScope.launch {
         settingsRepo.setHolidaySkipEnabled(v)
-        Graph.reminderScheduler.reschedule()
+        Graph.refreshReminders()
     }
 
     /** 通知可达性：33+ 查运行时权限，再以系统通知总开关兜底（渠道被关等场景） */

@@ -11,7 +11,7 @@ class TimetableApplication : Application() {
         Graph.init(this)
         Notifier.ensureChannels(this)
         // 应用启动时兜底重排提醒（覆盖安装、进程被杀等场景）
-        Graph.appScope.launch { Graph.reminderScheduler.reschedule() }
+        Graph.appScope.launch { Graph.refreshReminders() }
         // 每日自动备份当前学期（KEEP 策略：已排期则不动）
         Graph.appScope.launch {
             if (Graph.settingsRepository.once().autoBackupEnabled) {
@@ -22,7 +22,7 @@ class TimetableApplication : Application() {
         Graph.appScope.launch {
             runCatching {
                 if (Graph.settingsRepository.syncHolidayData()) {
-                    Graph.reminderScheduler.reschedule()
+                    Graph.refreshScheduleAndWidgets()
                 }
             }
         }

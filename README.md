@@ -64,7 +64,7 @@ Grab the APK for your device architecture from the [**latest release**](https://
 
 - **Course management** — one course can have multiple time slots; **arbitrary week sets** (e.g. weeks "1-8, 11-16" — odd/even weeks are just quick presets); custom colors, teacher, room, and notes; time-conflict detection on save; quick filtering by name / teacher / room on the course list page.
 
-- **Class reminders** — a global lead time of 0–120 minutes, disable-able per course; fired via exact alarms and automatically rescheduled after reboot / app update; alarms go through the `setAlarmClock` channel, immune to Doze batching and vendor battery saving, so the 8 a.m. reminder fires on time even overnight; notifications come with a heads-up banner, sound, and vibration; when the exact-alarm or notification permission is restricted, the Settings page shows a red warning with a one-tap fix.
+- **Class reminders** — choose a lead time of 0–120 minutes and turn reminders off for individual courses. Exact alarms are rescheduled after reboot or app update. When exact alarms are unavailable, reminders may be delayed and the Next Class widget uses periodic updates and refreshes when the app opens. Settings shows permission status and links to the system controls.
 
 - **Holidays & makeup workdays** — calendar-based management (Settings → Holidays → calendar): statutory holidays are marked 休 (off, red) with no reminders that day; makeup workdays are marked 班 and remind according to the weekday you assign (default: the day's own weekday). Pre-seeded with the State Council's 2026 schedule (including 6 makeup workdays) and auto-synced online (holiday-cn source, next year's schedule filled in once published); your manual edits are never overwritten by the sync.
 
@@ -88,7 +88,7 @@ Grab the APK for your device architecture from the [**latest release**](https://
 
 ## 🔒 Network & privacy
 
-There is no account system; all timetable data lives in the on-device database (`timetable.db`). The only requested permission, `INTERNET`, is used exclusively by the last three features below:
+Timetable data lives in the on-device database (`timetable.db`). Android cloud backup is disabled. Android 12 and later can transfer timetables and settings directly between supported devices during setup. On older versions, transfer a JSON backup. The last three features below use the Internet.
 
 | Feature | Network behavior |
 |---|---|

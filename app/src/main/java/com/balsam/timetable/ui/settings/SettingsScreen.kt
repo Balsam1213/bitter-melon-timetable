@@ -142,7 +142,7 @@ fun SettingsScreen(
                 }
                 if (!exactAlarmsGranted) {
                     Text(
-                        "未授予精确闹钟权限，提醒可能延迟几分钟。",
+                        "未授予精确闹钟权限，提醒可能延迟。开启权限可恢复准时提醒。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )

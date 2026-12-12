@@ -1,12 +1,14 @@
 package com.balsam.timetable
 
 import android.content.Context
+import android.util.Log
 import com.balsam.timetable.data.db.AppDatabase
 import com.balsam.timetable.data.repo.SettingsRepository
 import com.balsam.timetable.data.repo.TimetableRepository
 import com.balsam.timetable.remind.ReminderScheduler
 import com.balsam.timetable.widget.Widgets
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -35,10 +37,7 @@ object Graph {
         settingsRepository = SettingsRepository(appContext)
         reminderScheduler = ReminderScheduler()
 
-        repository.onDataChanged = {
-            reminderScheduler.reschedule()
-            Widgets.updateAll(appContext)
-        }
+        repository.onDataChanged = ::refreshScheduleAndWidgets
     }
 
     /**
@@ -57,6 +56,25 @@ object Graph {
     fun refreshRemindersAndWidget() {
         appScope.launch {
             repository.onDataChanged?.invoke()
+        }
+    }
+
+    suspend fun refreshScheduleAndWidgets() {
+        refreshReminders()
+        refreshWidgets()
+    }
+
+    suspend fun refreshReminders() = refreshSafely("重排课前提醒") { reminderScheduler.reschedule() }
+
+    suspend fun refreshWidgets() = refreshSafely("刷新桌面小组件") { Widgets.updateAll(appContext) }
+
+    private inline fun refreshSafely(action: String, refresh: () -> Unit) {
+        try {
+            refresh()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("Timetable", "$action 失败（${e.javaClass.simpleName}）")
         }
     }
 }

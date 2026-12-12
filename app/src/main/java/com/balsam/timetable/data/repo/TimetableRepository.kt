@@ -58,6 +58,19 @@ class TimetableRepository(private val db: AppDatabase) {
         setCurrent: Boolean = false,
         slots: List<Pair<String, String>>? = null,
     ): Long {
+        val id = db.withTransaction { insertSemester(name, startDate, totalWeeks, copySlotsFrom, setCurrent, slots) }
+        changed()
+        return id
+    }
+
+    private suspend fun insertSemester(
+        name: String,
+        startDate: String,
+        totalWeeks: Int,
+        copySlotsFrom: Long? = null,
+        setCurrent: Boolean,
+        slots: List<Pair<String, String>>?,
+    ): Long {
         val id = db.semesterDao().insert(Semester(name = name, startDate = startDate, totalWeeks = totalWeeks))
         val slotList = when {
             slots != null -> slots.mapIndexed { i, (s, e) -> TimeSlot(semesterId = id, orderIndex = i + 1, startTime = s, endTime = e) }
@@ -69,7 +82,6 @@ class TimetableRepository(private val db: AppDatabase) {
         if (setCurrent || db.semesterDao().currentOnce() == null) {
             db.semesterDao().setCurrent(id)
         }
-        changed()
         return id
     }
 
@@ -132,25 +144,44 @@ class TimetableRepository(private val db: AppDatabase) {
         changed()
     }
 
-    suspend fun removeSlot(slot: TimeSlot) {
-        db.timeSlotDao().delete(slot.id)
-        val rest = db.timeSlotDao().bySemesterOnce(slot.semesterId)
-            .sortedBy { it.orderIndex }
-            .mapIndexed { i, s -> s.copy(orderIndex = i + 1) }
-        db.timeSlotDao().updateAll(rest)
-        changed()
+    sealed interface SlotRemoval {
+        data object Removed : SlotRemoval
+        data object Missing : SlotRemoval
+        data class Blocked(val courseNames: List<String>) : SlotRemoval
+    }
+
+    suspend fun removeSlot(slot: TimeSlot): SlotRemoval {
+        val result = db.withTransaction {
+            val slots = db.timeSlotDao().bySemesterOnce(slot.semesterId)
+            val current = slots.firstOrNull { it.id == slot.id } ?: return@withTransaction SlotRemoval.Missing
+            val affected = db.courseDao().withLessonsOnce(slot.semesterId)
+                .filter { course -> course.lessons.any { it.endSlot >= current.orderIndex } }
+                .map { it.course.name }
+                .distinct()
+            if (affected.isNotEmpty()) return@withTransaction SlotRemoval.Blocked(affected)
+
+            db.timeSlotDao().delete(current.id)
+            val rest = slots.filter { it.orderIndex > current.orderIndex }
+                .map { it.copy(orderIndex = it.orderIndex - 1) }
+            db.timeSlotDao().updateAll(rest)
+            SlotRemoval.Removed
+        }
+        if (result == SlotRemoval.Removed) changed()
+        return result
     }
 
     // ---------------- 课程 ----------------
 
     suspend fun saveCourse(course: Course, lessons: List<Lesson>) {
-        if (course.id == 0L) {
-            val id = db.courseDao().insert(course)
-            db.lessonDao().insertAll(lessons.map { it.copy(courseId = id) })
-        } else {
-            db.courseDao().update(course)
-            db.courseDao().deleteLessonsOf(course.id)
-            db.lessonDao().insertAll(lessons.map { it.copy(id = 0, courseId = course.id) })
+        db.withTransaction {
+            if (course.id == 0L) {
+                val id = db.courseDao().insert(course)
+                db.lessonDao().insertAll(lessons.map { it.copy(courseId = id) })
+            } else {
+                db.courseDao().update(course)
+                db.courseDao().deleteLessonsOf(course.id)
+                db.lessonDao().insertAll(lessons.map { it.copy(id = 0, courseId = course.id) })
+            }
         }
         changed()
     }
@@ -173,110 +204,122 @@ class TimetableRepository(private val db: AppDatabase) {
      * 必须整体是一个事务——中途失败不能留下删了旧课却没进新课的半截数据。
      */
     suspend fun importEntries(semesterId: Long, entries: List<ParsedEntry>, clearExisting: Boolean): ImportResult {
-        val result = db.withTransaction {
-            if (clearExisting) {
-                db.courseDao().bySemesterOnce(semesterId).forEach { db.courseDao().deleteCourseWithLessons(it.id) }
-            }
-            val existing = db.courseDao().withLessonsOnce(semesterId).map { cwl ->
-                ImportPlanner.ExistingCourse(
-                    name = cwl.course.name.trim(),
-                    teacher = cwl.course.teacher.trim(),
-                    lessons = cwl.lessons.map { l ->
-                        ImportPlanner.LessonFingerprint(
-                            dayOfWeek = l.dayOfWeek,
-                            startSlot = l.startSlot,
-                            endSlot = l.endSlot,
-                            weeks = l.weekSet,
-                            location = l.location.trim(),
-                        )
-                    },
-                )
-            }
-            val slots = db.timeSlotDao().bySemesterOnce(semesterId).sortedBy { it.orderIndex }
-            val plan = ImportPlanner.plan(
-                entries = entries,
-                existing = existing,
-                totalWeeks = db.semesterDao().byId(semesterId)?.totalWeeks ?: 0,
-            )
-            // 识别出的节次超出当前节次表时自动追加行（45 分钟一节、10 分钟间隔顺延），
-            // 避免高节次课程（如第 11-12 节）被钳制丢失
-            if (slots.isNotEmpty() && plan.maxSlotNeeded > slots.size) {
-                var cur = runCatching { java.time.LocalTime.parse(slots.last().endTime) }
-                    .getOrDefault(java.time.LocalTime.of(21, 0))
-                val toAdd = mutableListOf<TimeSlot>()
-                for (n in (slots.size + 1)..plan.maxSlotNeeded) {
-                    val end = cur.plusMinutes(45)
-                    toAdd.add(
-                        TimeSlot(
-                            semesterId = semesterId,
-                            orderIndex = n,
-                            startTime = cur.toString().take(5),
-                            endTime = end.toString().take(5),
-                        )
+        val result = db.withTransaction { writeImportEntries(semesterId, entries, clearExisting) }
+        changed()
+        return result
+    }
+
+    private suspend fun writeImportEntries(
+        semesterId: Long,
+        entries: List<ParsedEntry>,
+        clearExisting: Boolean,
+    ): ImportResult {
+        if (clearExisting) {
+            db.courseDao().bySemesterOnce(semesterId).forEach { db.courseDao().deleteCourseWithLessons(it.id) }
+        }
+        val existing = db.courseDao().withLessonsOnce(semesterId).map { cwl ->
+            ImportPlanner.ExistingCourse(
+                name = cwl.course.name.trim(),
+                teacher = cwl.course.teacher.trim(),
+                lessons = cwl.lessons.map { l ->
+                    ImportPlanner.LessonFingerprint(
+                        dayOfWeek = l.dayOfWeek,
+                        startSlot = l.startSlot,
+                        endSlot = l.endSlot,
+                        weeks = l.weekSet,
+                        location = l.location.trim(),
                     )
-                    cur = end.plusMinutes(10)
-                }
-                db.timeSlotDao().insertAll(toAdd)
-            }
-            var colorIdx = db.courseDao().bySemesterOnce(semesterId).size
-            plan.courses.forEach { pc ->
-                val courseId = db.courseDao().insert(
-                    Course(
+                },
+            )
+        }
+        val slots = db.timeSlotDao().bySemesterOnce(semesterId).sortedBy { it.orderIndex }
+        val plan = ImportPlanner.plan(
+            entries = entries,
+            existing = existing,
+            totalWeeks = db.semesterDao().byId(semesterId)?.totalWeeks ?: 0,
+        )
+        // 识别出的节次超出当前节次表时自动追加行（45 分钟一节、10 分钟间隔顺延），
+        // 避免高节次课程（如第 11-12 节）被钳制丢失
+        if (slots.isNotEmpty() && plan.maxSlotNeeded > slots.size) {
+            var cur = runCatching { java.time.LocalTime.parse(slots.last().endTime) }
+                .getOrDefault(java.time.LocalTime.of(21, 0))
+            val toAdd = mutableListOf<TimeSlot>()
+            for (n in (slots.size + 1)..plan.maxSlotNeeded) {
+                val end = cur.plusMinutes(45)
+                toAdd.add(
+                    TimeSlot(
                         semesterId = semesterId,
-                        name = pc.name,
-                        teacher = pc.teacher,
-                        colorArgb = CourseColors.pick(colorIdx++),
+                        orderIndex = n,
+                        startTime = cur.toString().take(5),
+                        endTime = end.toString().take(5),
                     )
                 )
-                db.lessonDao().insertAll(pc.lessons.map { pl ->
-                    Lesson(
-                        courseId = courseId,
-                        dayOfWeek = pl.dayOfWeek,
-                        startSlot = pl.startSlot,
-                        endSlot = pl.endSlot,
-                        weeks = WeeksCodec.format(pl.weeks),
-                        location = pl.location,
-                    )
-                })
+                cur = end.plusMinutes(10)
             }
-            ImportResult(
-                importedCourses = plan.courses.size,
-                skippedDuplicates = plan.skippedDuplicates,
-                invalid = plan.invalid,
+            db.timeSlotDao().insertAll(toAdd)
+        }
+        var colorIdx = db.courseDao().bySemesterOnce(semesterId).size
+        plan.courses.forEach { pc ->
+            val courseId = db.courseDao().insert(
+                Course(
+                    semesterId = semesterId,
+                    name = pc.name,
+                    teacher = pc.teacher,
+                    colorArgb = CourseColors.pick(colorIdx++),
+                )
             )
+            db.lessonDao().insertAll(pc.lessons.map { pl ->
+                Lesson(
+                    courseId = courseId,
+                    dayOfWeek = pl.dayOfWeek,
+                    startSlot = pl.startSlot,
+                    endSlot = pl.endSlot,
+                    weeks = WeeksCodec.format(pl.weeks),
+                    location = pl.location,
+                )
+            })
+        }
+        return ImportResult(
+            importedCourses = plan.courses.size,
+            skippedDuplicates = plan.skippedDuplicates,
+            invalid = plan.invalid,
+        )
+    }
+
+    /** 导入本应用导出的 JSON 文档；学期同名同起始日则合并，否则新建并设为当前 */
+    suspend fun importFromDoc(doc: ExportDoc): ImportResult {
+        val result = db.withTransaction {
+            val existing = db.semesterDao().byNameAndStart(doc.semester.name, doc.semester.startDate)
+            val semesterId = existing?.id ?: insertSemesterFromDoc(doc)
+            writeImportEntries(semesterId, doc.entries.map { it.toParsedEntry() }, clearExisting = false)
         }
         changed()
         return result
     }
 
-    /** 导入本应用导出的 JSON 文档；学期同名同起始日则合并，否则新建并设为当前 */
-    suspend fun importFromDoc(doc: ExportDoc): ImportResult {
-        val existing = db.semesterDao().byNameAndStart(doc.semester.name, doc.semester.startDate)
-        val semesterId: Long
-        if (existing != null) {
-            semesterId = existing.id
-        } else {
-            semesterId = createSemester(
-                name = doc.semester.name,
-                startDate = doc.semester.startDate,
-                totalWeeks = doc.semester.totalWeeks,
-                setCurrent = true,
-                slots = doc.slots.map { it.start to it.end },
-            )
-        }
-        return importEntries(semesterId, doc.entries.map { it.toParsedEntry() }, clearExisting = false)
-    }
+    private suspend fun insertSemesterFromDoc(doc: ExportDoc): Long = insertSemester(
+        name = doc.semester.name,
+        startDate = doc.semester.startDate,
+        totalWeeks = doc.semester.totalWeeks,
+        setCurrent = true,
+        slots = doc.slots.map { it.start to it.end }.ifEmpty { null },
+    )
 
     /**
      * 从备份文档恢复到指定学期（从备份恢复页专用，区别于普通导入的 importFromDoc）：
      * - [replaceAll] = false：合并恢复——备份课程并入目标学期，重复条目自动跳过，不动学期字段与节次
      * - [replaceAll] = true：完整恢复——学期名称/开学日/总周数与节次表整体以备份为准，
      *   清空目标学期全部课程后写入学期条目；备份无节次数据时保留现有节次表
+     * - [semesterId] 为空时按备份新建学期并设为当前；新建与写入课程一起提交
      * 整体包在一个事务里，任何一步失败全部回滚（原有数据分毫不动）。
      * 完整恢复前请先经 [com.balsam.timetable.data.backup.AutoBackup.writeSnapshot] 落盘快照。
      */
-    suspend fun restoreDoc(semesterId: Long, doc: ExportDoc, replaceAll: Boolean): ImportResult {
+    suspend fun restoreDoc(semesterId: Long?, doc: ExportDoc, replaceAll: Boolean): ImportResult {
         val result = db.withTransaction {
+            val entries = doc.entries.map { it.toParsedEntry() }
+            if (semesterId == null) {
+                return@withTransaction writeImportEntries(insertSemesterFromDoc(doc), entries, clearExisting = false)
+            }
             val sem = db.semesterDao().byId(semesterId) ?: error("目标学期不存在，可能已被删除")
             if (replaceAll) {
                 db.semesterDao().update(
@@ -295,12 +338,7 @@ class TimetableRepository(private val db: AppDatabase) {
                     )
                 }
             }
-            // Room 事务可重入：加入上面的同一个事务执行（校验/去重/补节次逻辑与普通导入完全一致）
-            importEntries(
-                semesterId,
-                doc.entries.map { it.toParsedEntry() },
-                clearExisting = replaceAll,
-            )
+            writeImportEntries(semesterId, entries, clearExisting = replaceAll)
         }
         changed() // 事务确认提交后再统一重排提醒 + 刷小组件
         return result

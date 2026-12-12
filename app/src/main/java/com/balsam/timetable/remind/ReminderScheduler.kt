@@ -8,6 +8,8 @@ import android.os.Build
 import com.balsam.timetable.Graph
 import com.balsam.timetable.remind.ReminderPlanner.Occurrence
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -17,23 +19,28 @@ import java.time.ZoneId
  * - 应排哪些提醒由 [ReminderPlanner]（纯函数）决策，这里只负责取数与真正排布闹钟；
  * - 优先用 setAlarmClock：系统视为用户闹钟，Doze 深度休眠与厂商省电都不会推迟
  *   （setExactAndAllowWhileIdle 在 Doze 下会被合批到维护窗口，隔夜后的早八提醒
- *    可能晚到几十分钟）；无精确闹钟权限时降级 setExactAndAllowWhileIdle；
+ *    可能晚到几十分钟）；无精确闹钟权限时使用允许延迟的闹钟；
  * - 数据变更 / 开机 / 应用启动 / 设置变更 / 每次触发后全量重排（幂等）。
  */
 class ReminderScheduler {
+    private val schedulingMutex = Mutex()
 
     suspend fun reschedule() = withContext(Dispatchers.IO) {
+        schedulingMutex.withLock { scheduleCurrentReminders() }
+    }
+
+    private suspend fun scheduleCurrentReminders() {
         val context = Graph.appContext
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-            ?: return@withContext
+            ?: return
         cancelAll(am, context)
 
         val settings = Graph.settingsRepository.once()
-        if (!settings.reminderEnabled) return@withContext
+        if (!settings.reminderEnabled) return
         val holidayCal = Graph.settingsRepository.holidayCalendarOnce()
-        val semester = Graph.repository.currentSemesterOnce() ?: return@withContext
+        val semester = Graph.repository.currentSemesterOnce() ?: return
         val slots = Graph.repository.slotsOnce(semester.id)
-        if (slots.isEmpty()) return@withContext
+        if (slots.isEmpty()) return
         val courses = Graph.repository.coursesOnce(semester.id)
 
         val occurrences = ReminderPlanner.plan(
@@ -55,13 +62,12 @@ class ReminderScheduler {
         occurrences.forEachIndexed { index, occ ->
             val pi = pendingIntent(context, index, occ)
             val millis = toMillis(occ.remindAt)
-            if (canExact) {
-                am.setAlarmClock(AlarmManager.AlarmClockInfo(millis, showIntent), pi)
-            } else {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pi)
-            }
+            scheduleWithFallback(
+                canExact,
+                exact = { am.setAlarmClock(AlarmManager.AlarmClockInfo(millis, showIntent), pi) },
+                fallback = { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, pi) },
+            )
         }
-        Unit
     }
 
     private fun pendingIntent(context: Context, requestCode: Int, occ: Occurrence): PendingIntent {

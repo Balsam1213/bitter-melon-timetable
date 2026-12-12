@@ -7,7 +7,6 @@ import com.balsam.timetable.data.model.DayStatus
 import com.balsam.timetable.data.model.HolidayCalendar
 import com.balsam.timetable.data.repo.DEFAULT_HOLIDAYS
 import com.balsam.timetable.data.repo.DEFAULT_MAKEUP_DAYS
-import com.balsam.timetable.widget.TodayWidget
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -63,7 +62,6 @@ class HolidayViewModel : ViewModel() {
 
     /** 节假日影响提醒排布与小组件显示，写操作后统一刷新 */
     private suspend fun onDataChanged() {
-        Graph.reminderScheduler.reschedule()
-        TodayWidget().updateAll(Graph.appContext)
+        Graph.refreshScheduleAndWidgets()
     }
 }

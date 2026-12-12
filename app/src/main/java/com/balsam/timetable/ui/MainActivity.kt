@@ -112,7 +112,9 @@ private fun RequestNotificationPermission() {
     val granted = ContextCompat.checkSelfPermission(
         context, Manifest.permission.POST_NOTIFICATIONS
     ) == PackageManager.PERMISSION_GRANTED
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { grantedNow ->
+        if (grantedNow) Graph.refreshRemindersAndWidget()
+    }
     LaunchedEffect(Unit) {
         if (!granted && !Graph.settingsRepository.notificationAsked()) {
             Graph.settingsRepository.markNotificationAsked()
