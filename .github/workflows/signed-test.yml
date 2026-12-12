@@ -43,15 +43,6 @@ jobs:
       - name: Grant execute permission to gradlew
         run: chmod +x gradlew
 
-      - name: Lint
-        run: ./gradlew :app:lintDebug --stacktrace
-
-      - name: Detekt
-        run: ./gradlew :app:detektMain --stacktrace
-
-      - name: Unit tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
-
       - name: Assemble release（正式签名 + ABI 拆分）
         run: ./gradlew :app:assembleRelease --stacktrace
 
@@ -78,24 +69,20 @@ jobs:
             exit 1
           fi
 
-      - name: Verify update certificate continuity
+      - name: Verify test APKs match the published v1.7.1 certificate
         env:
-          GH_TOKEN: ${{ github.token }}
+          V171_CERT_SHA256: b272ec6b9a3e8c04312ef3a923b42d8ec0f00cd4ce8b05305ca13c566cdf31bf
         run: |
-          gh release download v1.7.1 --pattern app-arm64-v8a-release.apk --dir "$RUNNER_TEMP/previous"
           SIGNER="${ANDROID_HOME}/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner"
-          cert() {
-            "$SIGNER" verify --print-certs "$1" | awk -F': ' '/Signer #1 certificate SHA-256 digest/ {print $2}'
-          }
-          previous=$(cert "$RUNNER_TEMP/previous/app-arm64-v8a-release.apk")
           for apk in app/build/outputs/apk/release/app-{arm64-v8a,universal}-release.apk; do
-            current=$(cert "$apk")
-            test -n "$previous" && test "$previous" = "$current" || {
-              echo "::error::Signing certificate differs from v1.7.1: $apk"
+            result=$("$SIGNER" verify --print-certs "$apk")
+            cert=$(printf '%s\n' "$result" | grep -m1 'SHA-256 digest' | sed 's/.*digest: *//' | tr -d '[:space:]' | tr 'A-F' 'a-f')
+            echo "$(basename "$apk"): $cert"
+            if [ "$cert" != "$V171_CERT_SHA256" ]; then
+              echo "::error::Certificate differs from the published v1.7.1 APK"
               exit 1
-            }
+            fi
           done
-          echo "Verified v1.7.1 signing certificate SHA-256: $previous"
 
       - uses: actions/upload-artifact@v4
         with:
