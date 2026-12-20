@@ -9,14 +9,15 @@
 3. **需求/架构文档**：行为有变时同步 `docs/01-requirements.md`、`docs/02-architecture.md`。
 4. **质量门禁**（本机全部通过再继续）：
    - `./gradlew :app:lintDebug` —— 错误零容忍
+   - `./gradlew :app:detektMain` —— 静态分析门禁
    - `./gradlew :app:testDebugUnitTest` —— 全绿
    - 涉及 DB 迁移的版本：先装上一版 release APK → 覆盖升级 → 核对数据完好（模拟器 `timetable_test` AVD）
-5. **正式签名**：确认仓库根目录存在 `keystore.properties`（含 `storeFile`/`storePassword`/`keyAlias`/`keyPassword`，不入库）；构建时日志没有出现「回退 debug 签名」的 warn。**debug 签名的包不可发版。**
+5. **正式签名**。GitHub Actions 从仓库 Secrets 还原正式密钥。手工构建时使用仓库根目录的 `keystore.properties`（含 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`，不入库）。发布产物须通过正式签名校验。
 6. **构建**：`./gradlew :app:assembleRelease`，产物在 `app/build/outputs/apk/release/`：
    - `app-arm64-v8a-release.apk`、`app-armeabi-v7a-release.apk`、`app-x86_64-release.apk`、`app-x86-release.apk`、`app-universal-release.apk`
    - 发 4 个：arm64-v8a / armeabi-v7a / x86_64 / universal（x86 直链在 README 下载表中未列，避免 404 误导）。
    - 上传前抽查签名：`apksigner verify --print-certs app-arm64-v8a-release.apk`。
-7. **CI**：确认 main 分支最新 commit 的 GitHub Actions（lint + 单测）绿。
+7. **CI**。确认 main 分支待发布提交的 GitHub Actions 通过 Lint、Detekt 和单测。
 
 ## 2. 发布 Release（v1.5.1 起自动：打 tag 即发版）
 
@@ -34,8 +35,8 @@ gh secret set ANDROID_KEY_PASSWORD   < <(grep -oP '^keyPassword=\K.*' keystore.p
 
 1. 确认第 1 节的版本号 / CHANGELOG / 文档已就绪，提交并推送 main。
 2. 打 tag 并推送：`git tag v{versionName} && git push origin v{versionName}`。
-3. `.github/workflows/release.yml` 自动执行：**校验 tag == versionName → lint → 单测 → 从 Secrets 还原正式签名 → assembleRelease → 从 CHANGELOG 提取本版段落 + `.github/release-notes-footer.md`（固定安装/升级说明，中英双语）生成 Release notes → 挂 4 个 APK（arm64-v8a / armeabi-v7a / x86_64 / universal）并发布**。
-4. 发布后自检：Actions 绿；README 下载表两条直链能下载（按文件名拼 `releases/latest/download/`）；Release 页 notes 含「安装说明/升级说明」。
+3. `.github/workflows/release.yml` 校验标签与版本号，从 Secrets 还原正式签名，运行 Lint、Detekt 和单测，构建 Release 并核对 APK 与密钥库的证书指纹。发布说明来自 CHANGELOG 和双语安装、升级说明模板。通过后上传并发布四个 APK（arm64-v8a、armeabi-v7a、x86_64、universal）。
+4. 发布后确认 Actions 通过、README 的四个 APK 下载链接可访问，并确认 Release 页含安装与升级说明。
 
 **备用：手动发版**（CI 或 Secrets 不可用时）——按第 1 节构建，Release notes 按下面模板填写，**保留「安装说明」「升级说明」两个固定段落**，手动上传 4 个 APK（文件名保持构建产物原名）。
 

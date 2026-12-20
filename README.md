@@ -117,9 +117,9 @@ Timetable data lives in the on-device database (`timetable.db`). Android cloud b
 | Language / UI | Kotlin · Jetpack Compose + Material 3 |
 | Data | Room (local database `timetable.db`) · DataStore |
 | Background | WorkManager (daily auto-backup) · exact alarms (class reminders) |
-| Widgets | Glance (Today / This-week widgets) |
+| Widgets | Glance (Today, This Week, and Next Class) |
 | Recognition / parsing | ML Kit Chinese text recognition (offline model bundled) · Jsoup (academic affairs pages) |
-| Engineering | Gradle version catalog · Lint gate · unit tests covering the parsing and reminder cores |
+| Engineering | Gradle version catalog · Lint and Detekt · unit tests covering parsing and reminders |
 
 ## 📂 Project docs
 

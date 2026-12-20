@@ -10,7 +10,7 @@
 | UI | Jetpack Compose + Material 3（预设四主题，默认兰紫，不用动态取色） |
 | 架构 | 单模块 `:app`，MVVM（Screen + ViewModel + Repository），`Graph.kt` 手写 DI，无 Hilt |
 | 数据 | Room（`timetable.db`，version 4）+ DataStore Preferences（`settings`） |
-| 小组件 | Glance 1.2（今日课程 + 周视图） |
+| 小组件 | Glance 1.2（今日课程、本周课程、下一节课） |
 | 后台任务 | WorkManager（每日自动备份） |
 | OCR | ML Kit 中文识别（模型内置，ABI 拆分省体积） |
 | HTML 解析 | Jsoup（教务网导入） |

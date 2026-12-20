@@ -117,9 +117,9 @@
 | 语言 / UI | Kotlin · Jetpack Compose + Material 3 |
 | 数据 | Room（本地数据库 `timetable.db`）· DataStore |
 | 后台 | WorkManager（每日自动备份）· 精确闹钟（课前提醒） |
-| 小组件 | Glance（今日课程 / 本周课程） |
+| 小组件 | Glance（今日课程 / 本周课程 / 下一节课） |
 | 识别 / 解析 | ML Kit 中文文字识别（离线模型内置）· Jsoup（教务网页面解析） |
-| 工程 | Gradle version catalog · Lint 门禁 · 单元测试覆盖解析与提醒核心逻辑 |
+| 工程 | Gradle version catalog · Lint 和 Detekt · 单元测试覆盖解析与提醒核心逻辑 |
 
 ## 📂 项目文档
 
