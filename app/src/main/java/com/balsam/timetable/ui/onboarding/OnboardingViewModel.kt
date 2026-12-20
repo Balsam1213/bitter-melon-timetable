@@ -111,7 +111,10 @@ class OnboardingViewModel : ViewModel() {
 
     fun setReminderEnabled(v: Boolean) {
         _ui.value = _ui.value.copy(reminderEnabled = v)
-        viewModelScope.launch { settingsRepo.setReminderEnabled(v) }
+        viewModelScope.launch {
+            settingsRepo.setReminderEnabled(v)
+            Graph.refreshReminders()
+        }
     }
 
     /** 完成：落「已完成引导」标记，导航回课表（调用方 onFinished） */

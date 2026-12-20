@@ -80,7 +80,7 @@ class NextClassLogicTest {
         val d = data(holidayCal = cal, courses = listOf(course("高数", lesson(dow = 1, start = 2, end = 2))))
         assertEquals(NextClassState.HOLIDAY, d.state)
         // 放假日不排翻面闹钟
-        assertNull(NextClassLogic.nextFlipInstant(now, semester, slots, listOf(course("高数", lesson(dow = 1, start = 2, end = 2))), cal))
+        assertNull(d.flipAt)
     }
 
     @Test
@@ -107,17 +107,17 @@ class NextClassLogicTest {
 
     @Test
     fun `翻面时刻_上课中为本节下课_等待中为开课`() {
-        val flip1 = NextClassLogic.nextFlipInstant(now, semester, slots, listOf(course("高数", lesson(dow = 1, start = 2, end = 2))), HolidayCalendar())
+        val flip1 = data(courses = listOf(course("高数", lesson(dow = 1, start = 2, end = 2)))).flipAt
         assertEquals(LocalDateTime.of(2026, 11, 16, 10, 45), flip1)
-        val flip2 = NextClassLogic.nextFlipInstant(
-            LocalDateTime.of(2026, 11, 16, 11, 0), semester, slots,
-            listOf(course("高数", lesson(dow = 1, start = 3, end = 3))), HolidayCalendar(),
-        )
+        val flip2 = data(
+            now = LocalDateTime.of(2026, 11, 16, 11, 0),
+            courses = listOf(course("高数", lesson(dow = 1, start = 3, end = 3))),
+        ).flipAt
         assertEquals(LocalDateTime.of(2026, 11, 16, 14, 0), flip2)
     }
 
     @Test
     fun `未设置学期与放假不排翻面闹钟`() {
-        assertNull(NextClassLogic.nextFlipInstant(now, null, slots, emptyList(), HolidayCalendar()))
+        assertNull(data(semester = null).flipAt)
     }
 }

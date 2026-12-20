@@ -53,6 +53,7 @@ app/src/main/java/com/balsam/timetable/
 - `courses`：学期、名称、教师、`colorArgb`、备注、`reminderMode`（GLOBAL/OFF，字符串存枚举名）
 - `lessons`：课程 id、`dayOfWeek` 1-7（**周一=1..周日=7，java.time 约定**）、节次区间、**`weeks` 周次集合单列**（升序逗号分隔 "1,2,...,8,11"，编解码见 `WeeksCodec`；v1.1 及以前是「区间+每周/单周/双周」三列，v4 迁移展开）、地点（地点在 Lesson 级）
 - 无 ForeignKey，级联删除在 Repository 手工实现；schema 历史存档在 `app/schemas/`
+- v1.7.3 继续使用 Room v4。三项候选索引未稳定达到读写门槛，详见[对照数据和复测命令](../devlog/2026-12-21.md)。
 - **导入侧规则**：超出已有节次数的课程自动按 45 分钟顺延补行；周次超出学期总周数的部分在入库时收敛（`TimetableRepository`）
 
 ## 4. 核心机制
@@ -62,12 +63,14 @@ app/src/main/java/com/balsam/timetable/
 - `WeeksCodec`：周次集合 ↔ 字符串编解码、`fromRange/toRange` 与旧「区间+单双周」互转、游程分段展示标签（全学期返回 null 不显示）
 - `lessonActive(week, weekSet)`：集合包含即上课
 - `conflicts`：同星期 + 节次相交 + 周集合交集非空（不再逐周循环）
+- `WeekContent` 按学期 ID、课程列表和动画页实际显示的周次缓存 `weekGroups`。每一天按开始节次稳定排序，用整组最晚结束节次合并链式重叠。代表课优先取本周 ID 最大者，否则取组内首项。行高和手势命中都依赖 `GridMetrics`。
 
 ### 4.2 提醒调度（纯通知模式）
 - **决策在 `ReminderPlanner`（纯函数，与 AlarmManager 解耦，单测覆盖）**：输入学期/节次/课程/节假日与 now，输出未来 **7×24 小时**（完整时间戳窗口 `now..now+7d`，边界含；不是自然日，避免把第 8 天的晚间课纳入）的提醒事件（排序、上限 50 截断都在这里）；`ReminderScheduler` 只负责取数与真正排布闹钟
 - 逐日：放假日跳过（受开关控制）→ `dow = holidayCal.effectiveDayOfWeek(date)`（调休映射周几，默认自然星期）→ 按该周几匹配 lesson + `lessonActive` → `上课时间 − 提前量` 排闹钟 → `remindAt` 落在 `now..horizon` 之外的不排
 - `setAlarmClock`（Doze 免疫）优先，最多 50 个；无精确权限降级
 - 触发时 `AlarmReceiver` 二次拦截放假日，触发后全量重排
+- 启动和回前台在调度互斥锁内共用 `ResumeGate`。距上次成功不足五分钟，且日期、时区、权限均未改变，墙上时钟与单调时钟的增量相差不足一秒时，跳过提醒重排。数据和设置变更、重启、覆盖安装、精确权限广播、闹钟触发不受此限制。失败或取消后下次重试。
 - 通知 id = 闹钟序号（0..49），**不要**用课程名哈希（同名课程互顶，v1.0 的坑）
 - 边界单测覆盖：恰好 7 天（含）、超 7 天 1 分钟（不含）、跨周末、跨月、跨年
 
@@ -80,6 +83,9 @@ app/src/main/java/com/balsam/timetable/
 
 ### 4.4 数据变更联动
 `Graph` 在数据提交后通过 `onDataChanged` 重排课前提醒并刷新三个小组件，两项刷新分别处理失败。提醒重排串行执行。精确闹钟不可用时课前提醒使用 `setAndAllowWhileIdle`。「下一节课」组件精确翻面闹钟使用请求码 1001，权限不足时由系统周期更新和回前台刷新补位。重启、覆盖安装和开启精确闹钟权限后会重新安排。
+
+- 应用主动刷新时，`Widgets.updateAll` 先查各接收器已安装的实例。无组件时不读取课表和设置。有组件时用一个 Room 事务取当前学期、节次和课程，再从同一份 DataStore 偏好计算设置和节假日。一次刷新共用一个时间点，只构建已安装类型的展示数据。
+- `Widgets.views` 用进程内 StateFlow 通知活跃的 Glance 会话，组件更新请求唤起其他实例。系统添加、周期更新、调整大小及移除最后一个同类组件会使旧结果失效。进程重启后首次展示重新加载。下一节课内容和翻面时刻来自同一次扫描，无翻面需求则取消旧闹钟。
 
 ### 4.5 导入管线
 所有来源（xlsx/CSV/JSON/OCR/教务网）解析成统一导入模型（`ParsedEntry`，v1.2 起周次为集合）→ `ImportScreen` 预览（逐条勾选可编辑，周次编辑用 `WeeksPicker`，**无效条目由 `ImportPlanner.validate`（公开纯函数）逐条红字标注并默认不勾选**；**条目间时间冲突由 `ImportPlanner.conflictsAmong` 琥珀色标注——同天 + 节次相交 + 周次相交，仅提示不拦截**）→ **`ImportPlanner` 统一校验（星期/节次/周次）、周次收敛、与已有课程完全重复的条目跳过** → `TimetableRepository` 在 `db.withTransaction` 事务里执行入库，返回 `ImportResult`（新增/跳过重复/无效条目），完成反馈逐项展示。**无学期时导入先弹「先建个学期」确认窗（`pendingNewSemester`，预填可改）再入库，不静默拍开学日期**。新导入方式只需实现「来源 → 导入模型」的解析器。解析异常统一经 `friendlyParseError` 翻译成中文。JSON 备份为 v2 双写格式（weeks 为主 + 旧区间字段推导），旧版本 App 可导入。
@@ -110,8 +116,8 @@ Canvas 自绘当前查看周（1080 宽浅色长图、重叠课左右分栏、�
 
 ## 5. 测试与静态检查
 
-- `app/src/test`（纯逻辑单测，无 Android 依赖）：HolidayLogicTest、WeekLogicTest、WeeksCodecTest、TextParsersTest、RowMapperTest、JsonImporterTest、OcrParserTest、WeekWidgetDataTest、ImportPlannerTest（含 `conflictsAmong` 冲突检测与 `shiftWeeksIntoRange` 平移）、ReminderPlannerTest（含 7×24h 边界：恰好 7 天/超 1 分钟/跨周末/跨月/跨年）、BackupValidatorTest（v1/v2 兼容、版本过新拒绝、字段校验）、HolidaySyncClientTest（镜像 URL https 守门）、SettingsDefaultsTest（节假日预置守门）、TodayLogicTest（今日视图三态/倒计时）、NextClassLogicTest（下一节课跨天/调休/翻面）、XlsxParserTest（ZipOutputStream 现场造最小 xlsx）、UpdateCheckerTest（版本比较/解析/ABI 选包/每日节流 + https 守门）、HomeBannerTest（首页横幅优先级）等（共 198 个）
-- `app/src/androidTest`：MigrationTest（MigrationTestHelper，v3→v4 迁移在真实旧库上验证；schema 存档挂 androidTest assets）、ImportRepositoryTest（in-memory Room：重复导入跳过/无效过滤/节次补行/clearExisting/**restoreDoc 合并恢复/完整恢复/失败回滚**）、**Compose UI 测试（依赖 ui-test-junit4 + `Graph.swapForTest` 换内存库）**：RestoreScreenUiTest（恢复预览/合并执行/完整恢复二次确认）、OnboardingScreenUiTest（向导预填/创建/导入方式/就绪页）、ImportPreviewUiTest（无效与冲突标注、一键平移超界周次、**font_scale 1.5 回归线**）。UI 测试 Screen 需暴露 `vm` 默认参数注入；跑法 `connectedDebugAndroidTest -PdisableSplits`
+- `app/src/test`（纯逻辑单测，无 Android 依赖）：HolidayLogicTest、WeekLogicTest、WeeksCodecTest、TextParsersTest、RowMapperTest、JsonImporterTest、OcrParserTest、WeekWidgetDataTest、ImportPlannerTest（含 `conflictsAmong` 冲突检测与 `shiftWeeksIntoRange` 平移）、ReminderPlannerTest（含 7×24h 边界：恰好 7 天/超 1 分钟/跨周末/跨月/跨年）、BackupValidatorTest（v1/v2 兼容、版本过新拒绝、字段校验）、HolidaySyncClientTest（镜像 URL https 守门）、SettingsDefaultsTest（节假日预置守门）、TodayLogicTest（今日视图三态/倒计时）、NextClassLogicTest（下一节课跨天/调休/翻面）、XlsxParserTest（ZipOutputStream 现场造最小 xlsx）、UpdateCheckerTest（版本比较/解析/ABI 选包/每日节流 + https 守门）、HomeBannerTest（首页横幅优先级）、AlarmFallbackTest（精确闹钟权限降级）、WeekGroupsTest（重叠与代表课）、ResumeGateTest（重排条件和失败重试）、WidgetBatchTest（共享读取、调休和翻面）等。
+- `app/src/androidTest`：MigrationTest（MigrationTestHelper，v3→v4 迁移在真实旧库上验证；schema 存档挂 androidTest assets）、ImportRepositoryTest（in-memory Room：重复导入跳过/无效过滤/节次补行/clearExisting/**restoreDoc 合并恢复/完整恢复/失败回滚**）、**Compose UI 测试（依赖 ui-test-junit4 + `Graph.swapForTest` 换内存库）**：RestoreScreenUiTest（恢复预览/合并执行/完整恢复二次确认）、OnboardingScreenUiTest（向导预填/创建/导入方式/就绪页）、ImportPreviewUiTest（无效与冲突标注、一键平移超界周次、**font_scale 1.5 回归线**）、TimetableGridTest（重叠课弹窗、切周、修改显示设置后拖选且不再遍历课程）。UI 测试 Screen 需暴露 `vm` 默认参数注入；跑法 `connectedDebugAndroidTest -PdisableSplits`
 - **规则**：动 `WeekLogic` / `WeeksCodec` / `HolidayLogic` / `ReminderPlanner` / `ImportPlanner` / 解析器 / 备份校验 / 小组件数据构建必须先补/改对应单测；数据迁移必须写转换函数单测 + instrumented 迁移测试
 - lint 和 Detekt：本地自查与 CI 分别执行 `:app:lintDebug` 和 `:app:detektMain`。
 - 模拟器冒烟：`timetable_test` AVD（x86_64，装 `app-universal-debug.apk`）；涉及 DB 迁移的版本要实测「装旧版 release → 覆盖升级 → 核对数据」；instrumented 测试遇 ABI 安装冲突加 `-PdisableSplits`

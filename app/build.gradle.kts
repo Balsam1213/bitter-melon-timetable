@@ -37,8 +37,8 @@ android {
         applicationId = "com.balsam.timetable"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "1.7.2"
+        versionCode = 14
+        versionName = "1.7.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -84,6 +84,10 @@ android {
     sourceSets {
         // Room 迁移测试：MigrationTestHelper 从 androidTest assets 读 schema 历史存档
         getByName("androidTest").assets.srcDir("$projectDir/schemas")
+        // 性能采样单独启用，避免设备计时干扰功能回归或在报告中产生跳过项。
+        if (project.hasProperty("measureIndexes")) {
+            getByName("androidTest").kotlin.srcDir("src/benchmark/java")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

@@ -52,10 +52,11 @@ object Graph {
         repository = TimetableRepository(db)
     }
 
-    /** 在合适时机（页面回到前台等）刷新提醒与小组件 */
+    /** 回前台仅对提醒去重，小组件仍须重新计算倒计时。 */
     fun refreshRemindersAndWidget() {
         appScope.launch {
-            repository.onDataChanged?.invoke()
+            refreshReminders(ifNeeded = true)
+            refreshWidgets()
         }
     }
 
@@ -64,7 +65,8 @@ object Graph {
         refreshWidgets()
     }
 
-    suspend fun refreshReminders() = refreshSafely("重排课前提醒") { reminderScheduler.reschedule() }
+    suspend fun refreshReminders(ifNeeded: Boolean = false) =
+        refreshSafely("重排课前提醒") { reminderScheduler.reschedule(ifNeeded) }
 
     suspend fun refreshWidgets() = refreshSafely("刷新桌面小组件") { Widgets.updateAll(appContext) }
 

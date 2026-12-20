@@ -5,12 +5,15 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
+import androidx.core.app.NotificationManagerCompat
 import com.balsam.timetable.Graph
 import com.balsam.timetable.remind.ReminderPlanner.Occurrence
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -24,24 +27,30 @@ import java.time.ZoneId
  */
 class ReminderScheduler {
     private val schedulingMutex = Mutex()
+    private val gate = ResumeGate()
 
-    suspend fun reschedule() = withContext(Dispatchers.IO) {
-        schedulingMutex.withLock { scheduleCurrentReminders() }
+    suspend fun reschedule(ifNeeded: Boolean = false) = withContext(Dispatchers.IO) {
+        schedulingMutex.withLock {
+            val context = Graph.appContext
+            val am = checkNotNull(context.getSystemService(AlarmManager::class.java))
+            val stamp = ScheduleStamp(
+                SystemClock.elapsedRealtime(), Instant.now(), ZoneId.systemDefault(),
+                Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms(),
+                NotificationManagerCompat.from(context).areNotificationsEnabled(),
+            )
+            gate.run(stamp, ifNeeded) { scheduleCurrentReminders(am, stamp.exact) }
+        }
     }
 
-    private suspend fun scheduleCurrentReminders() {
+    private suspend fun scheduleCurrentReminders(am: AlarmManager, canExact: Boolean) {
         val context = Graph.appContext
-        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-            ?: return
         cancelAll(am, context)
 
-        val settings = Graph.settingsRepository.once()
+        val (settings, holidayCal) = Graph.settingsRepository.settingsWithHolidays()
         if (!settings.reminderEnabled) return
-        val holidayCal = Graph.settingsRepository.holidayCalendarOnce()
-        val semester = Graph.repository.currentSemesterOnce() ?: return
-        val slots = Graph.repository.slotsOnce(semester.id)
+        val (semester, slots, courses) = Graph.repository.currentTimetable()
+        if (semester == null) return
         if (slots.isEmpty()) return
-        val courses = Graph.repository.coursesOnce(semester.id)
 
         val occurrences = ReminderPlanner.plan(
             now = LocalDateTime.now(),
@@ -58,7 +67,6 @@ class ReminderScheduler {
             Intent(context, com.balsam.timetable.ui.MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
         occurrences.forEachIndexed { index, occ ->
             val pi = pendingIntent(context, index, occ)
             val millis = toMillis(occ.remindAt)

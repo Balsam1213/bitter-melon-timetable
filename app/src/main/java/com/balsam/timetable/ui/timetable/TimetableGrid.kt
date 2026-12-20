@@ -50,8 +50,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.balsam.timetable.data.db.CourseWithLessons
-import com.balsam.timetable.data.db.Lesson
 import com.balsam.timetable.data.db.TimeSlot
 import com.balsam.timetable.data.model.DAY_LABELS
 import com.balsam.timetable.data.model.DayStatus
@@ -64,9 +62,6 @@ import java.time.LocalDate
 
 /** 空白格选区：节次号（课程行顺序号） */
 internal data class Sel(val day: Int, val startNum: Int, val endNum: Int)
-
-/** 一门课在课表里的渲染单元：课程 + 时间段 + 是否本周 */
-internal data class LessonRef(val cwl: CourseWithLessons, val lesson: Lesson, val active: Boolean)
 
 /** 网格行：普通节次行，或由上下午课间空档推导出的午休/晚休带 */
 internal sealed interface GridRow {
@@ -163,6 +158,8 @@ private fun WeekContent(
     val todayDow = state.today.dayOfWeek.value
     val totalWeeks = state.semester.totalWeeks
 
+    // 切周动画期间新旧两页同时存在，按每页实际显示的周次缓存。
+    val groupsByDay = remember(state.semester.id, state.courses, week) { weekGroups(state.courses, week) }
     val rows = remember(state.slots) { buildGridRows(state.slots) }
     // metrics 变化（切字号/紧凑）必须重建行高布局，否则网格不重排
     val layout = remember(rows, metrics) {
@@ -190,7 +187,6 @@ private fun WeekContent(
 
     var sel by remember { mutableStateOf<Sel?>(null) }
     var dragAnchor by remember { mutableStateOf(1) }
-    var dragging by remember { mutableStateOf(false) }
     var overlapShow by remember { mutableStateOf<List<LessonRef>?>(null) }
 
     fun slotNumberAt(y: Dp): Int? {
@@ -338,7 +334,7 @@ private fun WeekContent(
                                 if (isToday) MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)
                                 else Color.Transparent
                             )
-                            .pointerInput(state.slots, dow) {
+                            .pointerInput(state.slots, dow, metrics) {
                                 // 单击空白格：选中一节；再点已选区或午休/晚休带：取消。
                                 // 这里只挂点按手势，垂直拖动交给外层滚动，保证任意区域都能滑
                                 detectTapGestures { off ->
@@ -394,11 +390,10 @@ private fun WeekContent(
                                     .height(bottom - top - 2.dp)
                                     .background(selColor.copy(alpha = 0.15f))
                                     .border(1.5.dp, selColor, RoundedCornerShape(8.dp))
-                                    .pointerInput(state.slots, dow) {
+                                    .pointerInput(state.slots, dow, metrics) {
                                         detectVerticalDragGestures(
                                             onDragStart = { off ->
                                                 val c = sel ?: return@detectVerticalDragGestures
-                                                dragging = true
                                                 val yAbs = (slotY[c.startNum] ?: 0.dp) + off.y.toDp() + 1.dp
                                                 dragAnchor = (slotNumberAt(yAbs) ?: c.startNum)
                                                     .coerceIn(c.startNum, c.endNum)
@@ -413,61 +408,31 @@ private fun WeekContent(
                                                     sel = Sel(dow, minOf(dragAnchor, n), maxOf(dragAnchor, n))
                                                 }
                                             },
-                                            onDragEnd = { dragging = false },
-                                            onDragCancel = { dragging = false },
                                         )
                                     },
                             )
                         }
                         // 课程块：按时间段重叠分组。组内优先显示本周课程；
                         // 非本周灰显 + 底部「非本周」；重叠多门时底部「另有N门」，点击弹列表选择
-                        val dayEntries = mutableListOf<LessonRef>()
-                        state.courses.forEach { cwl ->
-                            cwl.lessons.forEach { l ->
-                                if (l.dayOfWeek == dow) {
-                                    dayEntries.add(
-                                        LessonRef(
-                                            cwl, l,
-                                            WeekLogic.lessonActive(week, l.weekSet),
-                                        ),
-                                    )
-                                }
-                            }
-                        }
-                        val groups = mutableListOf<MutableList<LessonRef>>()
-                        dayEntries.sortedBy { it.lesson.startSlot }.forEach { e ->
-                            val g = groups.firstOrNull { grp ->
-                                grp.any {
-                                    it.lesson.startSlot <= e.lesson.endSlot &&
-                                        e.lesson.startSlot <= it.lesson.endSlot
-                                }
-                            }
-                            if (g != null) g.add(e) else groups.add(mutableListOf(e))
-                        }
-                        groups.forEach { group ->
-                            // 代表课优先显示最近添加的（id 最大）的本周课程，新保存的课程立即可见
-                            val rep = group.filter { it.active }.maxByOrNull { it.cwl.course.id } ?: group.first()
+                        groupsByDay[dow].orEmpty().forEach { group ->
+                            val rep = group.representative
                             val startTop = slotY[rep.lesson.startSlot] ?: return@forEach
                             val endBottom = (slotY[rep.lesson.endSlot] ?: startTop) + slotHeight
-                            val hint = buildList {
-                                if (!rep.active) add("非本周")
-                                if (group.size > 1) add("另有${group.size - 1}门")
-                            }.joinToString(" · ")
                             LessonCard(
                                 cwl = rep.cwl,
                                 lesson = rep.lesson,
                                 totalWeeks = totalWeeks,
                                 metrics = metrics,
                                 grey = !rep.active,
-                                hint = hint.ifEmpty { null },
+                                hint = group.hint,
                                 modifier = Modifier
                                     .padding(horizontal = 1.dp)
                                     .offset(y = startTop + 1.dp)
                                     .width(dayWidth - 2.dp)
                                     .height(endBottom - startTop - 3.dp),
                                 onClick = {
-                                    if (group.size > 1) {
-                                        overlapShow = group.toList()
+                                    if (group.entries.size > 1) {
+                                        overlapShow = group.entries
                                     } else {
                                         onOpenCourse(rep.cwl.course.id)
                                     }

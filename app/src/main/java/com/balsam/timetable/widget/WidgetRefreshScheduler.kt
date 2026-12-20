@@ -24,12 +24,20 @@ object WidgetRefreshScheduler {
 
     private const val REQUEST_CODE = 1001
 
-    /** 排下一次翻面；时刻早于现在（理论不该发生）则忽略 */
-    fun schedule(context: Context, instant: LocalDateTime) {
-        val triggerAt = instant.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        if (triggerAt <= System.currentTimeMillis()) return
+    /** 没有下一次翻面或最后一个组件已移除时，清掉上一次排下的闹钟。 */
+    fun schedule(context: Context, instant: LocalDateTime?) {
+        val triggerAt = instant?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val pi = pendingIntent(context)
+        val intent = Intent(context, WidgetRefreshReceiver::class.java)
+        if (triggerAt == null || triggerAt <= System.currentTimeMillis()) {
+            PendingIntent.getBroadcast(
+                context, REQUEST_CODE, intent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+            )?.let { am.cancel(it) }
+            return
+        }
+        val pi = PendingIntent.getBroadcast(
+            context, REQUEST_CODE, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val canExact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
         scheduleWithFallback(
             canExact,
@@ -37,17 +45,9 @@ object WidgetRefreshScheduler {
             fallback = { am.cancel(pi) },
         )
     }
-
-    private fun pendingIntent(context: Context): PendingIntent =
-        PendingIntent.getBroadcast(
-            context,
-            REQUEST_CODE,
-            Intent(context, WidgetRefreshReceiver::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
 }
 
-/** 闹钟触发：刷新全部小组件（数据重建后 NextClassWidget 会自动排下一次翻面） */
+/** 闹钟触发后统一刷新，按同一份课表续排。 */
 class WidgetRefreshReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {

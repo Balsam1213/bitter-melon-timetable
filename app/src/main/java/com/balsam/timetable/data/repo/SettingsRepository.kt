@@ -142,20 +142,25 @@ class SettingsRepository(private val context: Context) {
     suspend fun setWebImportThirdPartyCookies(v: Boolean) =
         context.settingsStore.edit { it[Keys.WEB_IMPORT_THIRD_PARTY_COOKIES] = v }
 
-    val settings: Flow<AppSettings> = context.settingsStore.data.map { p ->
-        AppSettings(
-            reminderEnabled = p[Keys.REMINDER_ENABLED] ?: true,
-            leadMinutes = p[Keys.LEAD_MINUTES] ?: 15,
-            showWeekend = p[Keys.SHOW_WEEKEND] ?: true,
-            holidaySkipEnabled = p[Keys.HOLIDAY_SKIP] ?: true,
-            textScale = TextScale.from(p[Keys.TEXT_SCALE]),
-            compactGrid = p[Keys.COMPACT_GRID] ?: false,
-            colorTheme = ColorTheme.from(p[Keys.COLOR_THEME]),
-            autoBackupEnabled = p[Keys.AUTO_BACKUP] ?: true,
-            homeViewMode = HomeViewMode.from(p[Keys.HOME_VIEW_MODE]),
-            updateAutoCheck = p[Keys.UPDATE_AUTO_CHECK] ?: false,
-        )
+    val settings: Flow<AppSettings> = context.settingsStore.data.map(::appSettings)
+
+    internal suspend fun settingsWithHolidays(): Pair<AppSettings, HolidayCalendar> {
+        val p = context.settingsStore.data.first()
+        return appSettings(p) to HolidayLogic.effective(snapshot(p))
     }
+
+    private fun appSettings(p: Preferences) = AppSettings(
+        reminderEnabled = p[Keys.REMINDER_ENABLED] ?: true,
+        leadMinutes = p[Keys.LEAD_MINUTES] ?: 15,
+        showWeekend = p[Keys.SHOW_WEEKEND] ?: true,
+        holidaySkipEnabled = p[Keys.HOLIDAY_SKIP] ?: true,
+        textScale = TextScale.from(p[Keys.TEXT_SCALE]),
+        compactGrid = p[Keys.COMPACT_GRID] ?: false,
+        colorTheme = ColorTheme.from(p[Keys.COLOR_THEME]),
+        autoBackupEnabled = p[Keys.AUTO_BACKUP] ?: true,
+        homeViewMode = HomeViewMode.from(p[Keys.HOME_VIEW_MODE]),
+        updateAutoCheck = p[Keys.UPDATE_AUTO_CHECK] ?: false,
+    )
 
     suspend fun once(): AppSettings = settings.first()
 

@@ -47,13 +47,19 @@ class SettingsViewModel : ViewModel() {
         Graph.refreshReminders()
     }
 
-    fun setShowWeekend(v: Boolean) = viewModelScope.launch { settingsRepo.setShowWeekend(v) }
+    fun setShowWeekend(v: Boolean) = viewModelScope.launch {
+        settingsRepo.setShowWeekend(v)
+        Graph.refreshWidgets()
+    }
 
     fun setTextScale(v: TextScale) = viewModelScope.launch { settingsRepo.setTextScale(v) }
 
     fun setCompactGrid(v: Boolean) = viewModelScope.launch { settingsRepo.setCompactGrid(v) }
 
-    fun setColorTheme(v: ColorTheme) = viewModelScope.launch { settingsRepo.setColorTheme(v) }
+    fun setColorTheme(v: ColorTheme) = viewModelScope.launch {
+        settingsRepo.setColorTheme(v)
+        Graph.refreshWidgets()
+    }
 
     /** 自动备份开关：开 → 保证已排期；关 → 取消周期任务 */
     fun setAutoBackupEnabled(v: Boolean) = viewModelScope.launch {

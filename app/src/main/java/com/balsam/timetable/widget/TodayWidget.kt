@@ -3,6 +3,8 @@ package com.balsam.timetable.widget
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -12,8 +14,6 @@ import androidx.glance.GlanceTheme
 import androidx.glance.LocalSize
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
-import androidx.glance.appwidget.GlanceAppWidgetManager
-import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.background
 import androidx.glance.appwidget.cornerRadius
@@ -35,14 +35,85 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
-import com.balsam.timetable.Graph
 import com.balsam.timetable.data.model.WeekLogic
 import com.balsam.timetable.ui.MainActivity
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+
+internal data class RowData(
+    val start: String,
+    val end: String,
+    val name: String,
+    val location: String,
+    val running: Boolean,
+    val status: Int,
+)
+
+internal data class WidgetData(
+    val dateLabel: String,
+    val weekLabel: String,
+    val rows: List<RowData>,
+    val emptyText: String = "今天没有课",
+)
+
+// 数值即排序优先级：进行中 → 未开始 → 已结束
+private const val STATUS_RUNNING = 0
+private const val STATUS_UPCOMING = 1
+private const val STATUS_DONE = 2
+
+internal fun buildTodayData(snapshot: WidgetSnapshot): WidgetData {
+    val semester = snapshot.table.semester
+        ?: return WidgetData("未设置学期", "", emptyList(), "先在应用里设置学期")
+    val today = snapshot.now.toLocalDate()
+    // 固定中文 locale：小组件文案全中文，避免英文系统下「10月25日 Sunday」混排
+    val dateLabel = today.format(DateTimeFormatter.ofPattern("M月d日 EEEE").withLocale(java.util.Locale.CHINESE))
+    val holidayCal = snapshot.holidays
+    if (holidayCal.isOff(today)) {
+        val week = WeekLogic.weekOf(today, semester.startDate, semester.totalWeeks)
+        return WidgetData(
+            dateLabel,
+            week?.let { "第${it}周" } ?: "假期中",
+            emptyList(),
+            "今天放假，好好休息",
+        )
+    }
+    val week = WeekLogic.weekOf(today, semester.startDate, semester.totalWeeks)
+        ?: return WidgetData(dateLabel, "假期中", emptyList())
+    val numbered = snapshot.table.slots
+    val courses = snapshot.table.courses
+    // 调休上班日按用户设置的周几的课表显示（未设置为当天自然星期）
+    val dow = holidayCal.effectiveDayOfWeek(today)
+    val now = snapshot.now.toLocalTime()
+
+    val rows = courses.flatMap { cwl ->
+        cwl.lessons.filter {
+            it.dayOfWeek == dow && WeekLogic.lessonActive(week, it.weekSet)
+        }.map { lesson ->
+            val start = numbered.getOrNull(lesson.startSlot - 1)
+            val end = numbered.getOrNull(lesson.endSlot - 1)
+            val startT = start?.let { runCatching { LocalTime.parse(it.startTime) }.getOrNull() }
+            val endT = end?.let { runCatching { LocalTime.parse(it.endTime) }.getOrNull() }
+            val status = when {
+                startT == null || endT == null -> STATUS_UPCOMING
+                endT < now -> STATUS_DONE
+                startT <= now -> STATUS_RUNNING
+                else -> STATUS_UPCOMING
+            }
+            RowData(
+                start = start?.startTime.orEmpty(),
+                end = end?.endTime.orEmpty(),
+                name = cwl.course.name,
+                location = lesson.location,
+                running = status == STATUS_RUNNING,
+                status = status,
+            )
+        }
+    }.sortedWith(
+        // 进行中 → 未开始 → 已结束；同状态按开始时间
+        compareBy({ it.status }, { it.start })
+    )
+    return WidgetData(dateLabel, "第${week}周", rows)
+}
 
 /** 今日课程桌面小组件：时间轴节点 + 圆角课程卡片，进行中的课高亮 */
 class TodayWidget : GlanceAppWidget() {
@@ -50,159 +121,88 @@ class TodayWidget : GlanceAppWidget() {
     /** 按真实尺寸渲染，LocalSize 才能拿到 launcher 实际分配的高度来决定显示几行 */
     override val sizeMode = SizeMode.Exact
 
-    data class RowData(
-        val start: String,
-        val end: String,
-        val name: String,
-        val location: String,
-        val running: Boolean,
-        val status: Int,
-    )
-
-    data class WidgetData(
-        val dateLabel: String,
-        val weekLabel: String,
-        val rows: List<RowData>,
-        val emptyText: String = "今天没有课",
-    )
-
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        // 任何异常都不能让小组件永远停在加载动画：降级为错误文案
-        val data = try {
-            withContext(Dispatchers.IO) { buildTodayData() }
-        } catch (_: Exception) {
-            WidgetData("数据加载失败", "", emptyList(), "数据加载失败，点这里重试")
-        }
+        Widgets.ensureLoaded(context)
         val openIntent = Intent(context, MainActivity::class.java)
-        val theme = Graph.settingsRepository.once().colorTheme
         provideContent {
-            GlanceTheme(colors = widgetColors(theme)) { Content(data, openIntent) }
-        }
-    }
-
-    private suspend fun buildTodayData(): WidgetData {
-        val semester = Graph.repository.currentSemesterOnce()
-            ?: return WidgetData("未设置学期", "", emptyList(), "先在应用里设置学期")
-        val today = LocalDate.now()
-        // 固定中文 locale：小组件文案全中文，避免英文系统下「10月25日 Sunday」混排
-        val dateLabel = today.format(DateTimeFormatter.ofPattern("M月d日 EEEE").withLocale(java.util.Locale.CHINESE))
-        val holidayCal = Graph.settingsRepository.holidayCalendarOnce()
-        if (holidayCal.isOff(today)) {
-            val week = WeekLogic.weekOf(today, semester.startDate, semester.totalWeeks)
-            return WidgetData(
-                dateLabel,
-                week?.let { "第${it}周" } ?: "假期中",
-                emptyList(),
-                "今天放假，好好休息",
-            )
-        }
-        val week = WeekLogic.weekOf(today, semester.startDate, semester.totalWeeks)
-            ?: return WidgetData(dateLabel, "假期中", emptyList())
-        val numbered = Graph.repository.slotsOnce(semester.id)
-        val courses = Graph.repository.coursesOnce(semester.id)
-        // 调休上班日按用户设置的周几的课表显示（未设置为当天自然星期）
-        val dow = holidayCal.effectiveDayOfWeek(today)
-        val now = LocalTime.now()
-
-        val rows = courses.flatMap { cwl ->
-            cwl.lessons.filter {
-                it.dayOfWeek == dow && WeekLogic.lessonActive(week, it.weekSet)
-            }.map { lesson ->
-                val start = numbered.getOrNull(lesson.startSlot - 1)
-                val end = numbered.getOrNull(lesson.endSlot - 1)
-                val startT = start?.let { runCatching { LocalTime.parse(it.startTime) }.getOrNull() }
-                val endT = end?.let { runCatching { LocalTime.parse(it.endTime) }.getOrNull() }
-                val status = when {
-                    startT == null || endT == null -> STATUS_UPCOMING
-                    endT < now -> STATUS_DONE
-                    startT <= now -> STATUS_RUNNING
-                    else -> STATUS_UPCOMING
-                }
-                RowData(
-                    start = start?.startTime.orEmpty(),
-                    end = end?.endTime.orEmpty(),
-                    name = cwl.course.name,
-                    location = lesson.location,
-                    running = status == STATUS_RUNNING,
-                    status = status,
-                )
+            val views by Widgets.views.collectAsState()
+            GlanceTheme(colors = widgetColors(views.theme)) {
+                val data = views.today ?: WidgetData("数据加载失败", "", emptyList(), "数据加载失败，点这里重试")
+                Content(data, openIntent)
             }
-        }.sortedWith(
-            // 进行中 → 未开始 → 已结束；同状态按开始时间
-            compareBy({ it.status }, { it.start })
-        )
-        return WidgetData(dateLabel, "第${week}周", rows)
+        }
     }
 
     @Composable
     private fun Content(data: WidgetData, openIntent: Intent) {
-        GlanceTheme {
-            Column(
-                GlanceModifier
-                    .fillMaxSize()
-                    .padding(11.dp)
-                    .background(GlanceTheme.colors.surface)
-                    .cornerRadius(20.dp)
-                    .clickable(onClick = actionStartActivity(openIntent)),
+        Column(
+            GlanceModifier
+                .fillMaxSize()
+                .padding(11.dp)
+                .background(GlanceTheme.colors.surface)
+                .cornerRadius(20.dp)
+                .clickable(onClick = actionStartActivity(openIntent)),
+        ) {
+            // 头部：日期 + 周次胶囊徽章
+            Row(
+                GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                // 头部：日期 + 周次胶囊徽章
-                Row(
-                    GlanceModifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        data.dateLabel,
-                        style = TextStyle(
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = GlanceTheme.colors.onSurface,
-                        ),
-                        maxLines = 1,
-                    )
-                    Spacer(GlanceModifier.defaultWeight())
-                    if (data.weekLabel.isNotBlank()) {
-                        Box(
-                            GlanceModifier
-                                .background(GlanceTheme.colors.primaryContainer)
-                                .cornerRadius(50.dp)
-                                .padding(horizontal = 10.dp, vertical = 3.dp),
-                        ) {
-                            Text(
-                                data.weekLabel,
-                                style = TextStyle(
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = GlanceTheme.colors.onPrimaryContainer,
-                                ),
-                                maxLines = 1,
-                            )
-                        }
+                Text(
+                    data.dateLabel,
+                    style = TextStyle(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = GlanceTheme.colors.onSurface,
+                    ),
+                    maxLines = 1,
+                )
+                Spacer(GlanceModifier.defaultWeight())
+                if (data.weekLabel.isNotBlank()) {
+                    Box(
+                        GlanceModifier
+                            .background(GlanceTheme.colors.primaryContainer)
+                            .cornerRadius(50.dp)
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            data.weekLabel,
+                            style = TextStyle(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = GlanceTheme.colors.onPrimaryContainer,
+                            ),
+                            maxLines = 1,
+                        )
                     }
                 }
-                Spacer(GlanceModifier.height(9.dp))
+            }
+            Spacer(GlanceModifier.height(9.dp))
 
-                val rows = data.rows
-                when {
-                    rows.isEmpty() -> EmptyState(data.emptyText, GlanceModifier.defaultWeight())
-                    else -> {
-                        // 按小组件实际高度算能完整放下几行，放不下的收进溢出行，避免末行被裁一半
-                        val capacity = maxRowsFor(LocalSize.current.height.value)
-                        val shown = rows.take(capacity)
-                        shown.forEachIndexed { i, r ->
+            val rows = data.rows
+            when {
+                rows.isEmpty() -> EmptyState(data.emptyText, GlanceModifier.defaultWeight())
+                else -> {
+                    // 按小组件实际高度算能完整放下几行，放不下的收进溢出行，避免末行被裁一半
+                    val capacity = maxRowsFor(LocalSize.current.height.value)
+                    val shown = rows.take(capacity)
+                    // Glance 每个容器最多十个子项，长列表把时间轴间隔收进对应的课程行。
+                    shown.forEachIndexed { i, r ->
+                        Column {
                             CourseRow(r)
                             if (i < shown.lastIndex || rows.size > capacity) TimelineGap()
                         }
-                        if (rows.size > capacity) {
-                            Text(
-                                "还有 ${rows.size - capacity} 门课…",
-                                modifier = GlanceModifier.padding(start = 22.dp),
-                                style = TextStyle(
-                                    fontSize = 11.sp,
-                                    color = GlanceTheme.colors.onSurfaceVariant,
-                                ),
-                                maxLines = 1,
-                            )
-                        }
+                    }
+                    if (rows.size > capacity) {
+                        Text(
+                            "还有 ${rows.size - capacity} 门课…",
+                            modifier = GlanceModifier.padding(start = 22.dp),
+                            style = TextStyle(
+                                fontSize = 11.sp,
+                                color = GlanceTheme.colors.onSurfaceVariant,
+                            ),
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -377,17 +377,9 @@ class TodayWidget : GlanceAppWidget() {
             .copy(alpha = 0.28f)
     )
 
-    suspend fun updateAll(context: Context) {
-        val manager = GlanceAppWidgetManager(context)
-        manager.getGlanceIds(TodayWidget::class.java).forEach { update(context, it) }
-    }
 
     private companion object {
         const val MAX_ROWS = 6
-        // 数值即排序优先级：进行中 → 未开始 → 已结束
-        const val STATUS_RUNNING = 0
-        const val STATUS_UPCOMING = 1
-        const val STATUS_DONE = 2
 
         /** 估算该高度下能完整显示的课程行数：外边距22 + 头部33 + 溢出行18，每行约50（卡片44+间距6） */
         fun maxRowsFor(heightDp: Float): Int =
@@ -395,6 +387,6 @@ class TodayWidget : GlanceAppWidget() {
     }
 }
 
-class TodayWidgetReceiver : GlanceAppWidgetReceiver() {
+class TodayWidgetReceiver : TimetableWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = TodayWidget()
 }

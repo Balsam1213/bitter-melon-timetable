@@ -19,6 +19,12 @@ import com.balsam.timetable.data.model.WeekLogic
 import com.balsam.timetable.data.model.WeeksCodec
 import kotlinx.coroutines.flow.Flow
 
+internal data class CurrentTimetable(
+    val semester: Semester?,
+    val slots: List<TimeSlot>,
+    val courses: List<CourseWithLessons>,
+)
+
 class TimetableRepository(private val db: AppDatabase) {
 
     /** 数据变更后由 Graph 挂接：重排提醒 + 刷新桌面小组件 */
@@ -33,6 +39,17 @@ class TimetableRepository(private val db: AppDatabase) {
     fun semesters(): Flow<List<Semester>> = db.semesterDao().all()
     fun currentSemester(): Flow<Semester?> = db.semesterDao().current()
     suspend fun currentSemesterOnce(): Semester? = db.semesterDao().currentOnce()
+
+    /** 切学期或恢复备份时，三个小组件应看到同一次提交的完整课表。 */
+    internal suspend fun currentTimetable(): CurrentTimetable = db.withTransaction {
+        val semester = currentSemesterOnce()
+        CurrentTimetable(
+            semester,
+            semester?.let { slotsOnce(it.id) }.orEmpty(),
+            semester?.let { coursesOnce(it.id) }.orEmpty(),
+        )
+    }
+
     suspend fun semesterById(id: Long): Semester? = db.semesterDao().byId(id)
     suspend fun semesterByNameAndStart(name: String, startDate: String): Semester? =
         db.semesterDao().byNameAndStart(name, startDate)

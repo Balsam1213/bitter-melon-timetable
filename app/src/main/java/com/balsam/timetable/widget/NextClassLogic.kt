@@ -29,6 +29,7 @@ internal data class NextClassData(
     val timeLabel: String,
     /** 粗粒度倒计时（按最近一次刷新计算，30 分钟兜底误差可接受） */
     val relativeLabel: String,
+    val flipAt: LocalDateTime? = null,
 )
 
 internal data class ClassMoment(
@@ -57,8 +58,9 @@ internal object NextClassLogic {
         if (holidayCal.isOff(today)) {
             return NextClassData(NextClassState.HOLIDAY, "今天放假", "好好休息，调休上班日会正常提醒", "", "", "")
         }
-        val running = classMoments(now, semester, slots, courses, holidayCal, today).running
-        val upcoming = classMoments(now, semester, slots, courses, holidayCal, today).upcoming
+        val moments = classMoments(now, semester, slots, courses, holidayCal, today)
+        val running = moments.running
+        val upcoming = moments.upcoming
         return when {
             running != null -> NextClassData(
                 NextClassState.RUNNING,
@@ -67,6 +69,7 @@ internal object NextClassLogic {
                 running.location,
                 "${running.endAt.format(TIME_FMT)} 下课",
                 "还有 ${relativeText(now, running.endAt)}",
+                running.endAt,
             )
             upcoming != null -> NextClassData(
                 NextClassState.UPCOMING,
@@ -75,22 +78,10 @@ internal object NextClassLogic {
                 upcoming.location,
                 "${dayLabel(now.toLocalDate(), upcoming.date)} ${upcoming.startAt.format(TIME_FMT)} 开课",
                 "还有 ${relativeText(now, upcoming.startAt)}",
+                upcoming.startAt,
             )
             else -> NextClassData(NextClassState.NO_CLASS, "暂无课程", "7 天内没有要上的课", "", "", "")
         }
-    }
-
-    /** 小组件下一次需要翻面的时刻：上课中 → 本节下课；等待中 → 下一节开课；其余不排 */
-    fun nextFlipInstant(
-        now: LocalDateTime,
-        semester: Semester?,
-        slots: List<TimeSlot>,
-        courses: List<CourseWithLessons>,
-        holidayCal: HolidayCalendar,
-    ): LocalDateTime? {
-        if (semester == null || holidayCal.isOff(now.toLocalDate())) return null
-        val moments = classMoments(now, semester, slots, courses, holidayCal, now.toLocalDate())
-        return moments.running?.endAt ?: moments.upcoming?.startAt
     }
 
     private class Moments(val running: ClassMoment?, val upcoming: ClassMoment?)
