@@ -1,0 +1,97 @@
+name: v1.7.3-preview.1 signed test APK
+on:
+  push:
+    branches: [codex/v173-signed-test]
+
+permissions:
+  contents: read
+
+jobs:
+  signed-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::缺少 ANDROID_KEYSTORE_BASE64 Secret，正式签名无法进行（配置方法见 docs/06-release-checklist.md）"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/keystore.jks"
+          cat > keystore.properties <<EOF
+          storeFile=$GITHUB_WORKSPACE/keystore.jks
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+
+      - name: Grant execute permission to gradlew
+        run: chmod +x gradlew
+
+      - name: Assemble release（正式签名 + ABI 拆分）
+        run: ./gradlew :app:lintDebug :app:detektMain :app:testDebugUnitTest :app:assembleRelease --stacktrace
+
+      - name: Verify APK signature matches keystore（防静默回退 debug 签名）
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          # 两侧指纹统一归一化为无冒号大写 hex 再比对
+          APK_RAW=$("${ANDROID_HOME}/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" \
+            verify --print-certs app/build/outputs/apk/release/app-arm64-v8a-release.apk 2>/dev/null \
+            | grep -m1 "SHA-256 digest")
+          echo "apksigner raw: $APK_RAW"
+          APK_CERT=$(echo "$APK_RAW" | sed 's/.*digest: *//' | tr -d '[:space:]' | tr 'a-f' 'A-F')
+          KS_RAW=$(keytool -list -v -keystore "$GITHUB_WORKSPACE/keystore.jks" \
+            -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" 2>/dev/null \
+            | grep -m1 "SHA256:")
+          echo "keytool raw: $KS_RAW"
+          KS_CERT=$(echo "$KS_RAW" | sed 's/.*SHA256: *//' | tr -d ' :' | tr 'a-f' 'A-F')
+          echo "keystore: $KS_CERT"
+          echo "apk:      $APK_CERT"
+          if [ -z "$APK_CERT" ] || [ -z "$KS_CERT" ] || [ "$KS_CERT" != "$APK_CERT" ]; then
+            echo "::error::APK 签名与 keystore 不一致，中止发版"
+            exit 1
+          fi
+
+      - name: Verify test APKs match the published v1.7.2 certificate
+        env:
+          V172_CERT_SHA256: b272ec6b9a3e8c04312ef3a923b42d8ec0f00cd4ce8b05305ca13c566cdf31bf
+        run: |
+          SIGNER="${ANDROID_HOME}/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner"
+          for apk in app/build/outputs/apk/release/app-{arm64-v8a,armeabi-v7a,x86_64,universal}-release.apk; do
+            result=$("$SIGNER" verify --print-certs "$apk")
+            cert=$(printf '%s\n' "$result" | grep -m1 'SHA-256 digest' | sed 's/.*digest: *//' | tr -d '[:space:]' | tr 'A-F' 'a-f')
+            echo "$(basename "$apk"): $cert"
+            if [ "$cert" != "$V172_CERT_SHA256" ]; then
+              echo "::error::Certificate differs from the published v1.7.2 APK"
+              exit 1
+            fi
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bitter-melon-v1.7.3-preview.1-signed-test
+          path: |
+            app/build/outputs/apk/release/app-arm64-v8a-release.apk
+            app/build/outputs/apk/release/app-armeabi-v7a-release.apk
+            app/build/outputs/apk/release/app-x86_64-release.apk
+            app/build/outputs/apk/release/app-universal-release.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
