@@ -1,5 +1,10 @@
 package com.balsam.timetable.ui.onboarding
 
+import com.balsam.timetable.ui.fadingScroll
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.TopAppBarDefaults
+import com.balsam.timetable.ui.scrollPageSafeArea
+import com.balsam.timetable.ui.ScrollGlassTopBar
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,7 +16,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
@@ -69,14 +73,23 @@ fun OnboardingScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("欢迎使用苦瓜课表") })
+            ScrollGlassTopBar {
+                TopAppBar(
+                    title = { Text("欢迎使用苦瓜课表") },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+            }
         },
     ) { padding ->
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .scrollPageSafeArea(padding)
+                .fadingScroll(rememberScrollState())
+                .padding(top = padding.calculateTopPadding())
                 .padding(horizontal = 16.dp),
         ) {
             // 从导入页返回时自动就绪（课程数 > 0 说明已导入）
@@ -213,14 +226,14 @@ private fun ImportStep(
     )
     SourceCard(
         icon = { Icon(Icons.Default.List, null) },
-        title = "Excel / CSV 文件",
-        desc = "支持 .xlsx 和 .csv，可先用模板核对列格式",
+        title = "表格与 PDF",
+        desc = "支持 XLSX、CSV、TSV 和 PDF，可预览并保存模板",
         onClick = onOpenImport,
     )
     SourceCard(
         icon = { Icon(Icons.Default.Search, null) },
         title = "课表截图识别",
-        desc = "离线识别中文课表截图（需包含「周一~周日」表头）",
+        desc = "离线识别周课表、选课清单和照片，缺失信息可补录",
         onClick = onOpenImport,
     )
     SourceCard(

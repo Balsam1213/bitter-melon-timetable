@@ -1,10 +1,14 @@
 package com.balsam.timetable.ui.importflow
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.TopAppBarDefaults
+import com.balsam.timetable.ui.scrollPageSafeArea
+import com.balsam.timetable.ui.ScrollGlassTopBar
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
+import com.balsam.timetable.ui.components.DropdownPicker
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,11 +20,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import com.balsam.timetable.ui.fadingScroll
+import com.balsam.timetable.ui.LocalDockSpace
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -32,7 +38,6 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -72,42 +77,45 @@ fun ImportScreen(
     onOpenWebImport: () -> Unit = {},
     vm: ImportViewModel = viewModel(),
     /** 教务网导入等外部来源经导航 SavedStateHandle 一次性传入的解析结果（v1.6 起） */
+    consumeHandoff: () -> Unit = {},
     handoff: List<com.balsam.timetable.data.importer.ParsedEntry>? = null,
 ) {
     val state by vm.ui.collectAsStateWithLifecycle()
-    LaunchedEffect(freshSemester) { vm.freshSemester = freshSemester }
 
-    val pickFile = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri -> uri?.let { vm.parseFileFromUri(it) } }
-    val pickImage = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia(),
-    ) { uri -> uri?.let { vm.parseImage(it) } }
 
-    LaunchedEffect(Unit) { vm.reset() }
-
-    // 接收教务网导入的解析结果（导航 SavedStateHandle 已在读取时移除，天然一次性），进入统一预览
-    LaunchedEffect(handoff) {
-        handoff?.let { entries -> vm.loadExternal(entries) }
+    LaunchedEffect(freshSemester, handoff) {
+        vm.bindSemester(freshSemester)
+        handoff?.let {
+            vm.loadExternal(it)
+            consumeHandoff()
+        }
     }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("导入课表") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-            )
+            ScrollGlassTopBar {
+                TopAppBar(
+                    title = { Text("导入课表") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+            }
         },
     ) { padding ->
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .scrollPageSafeArea(padding)
+                .fadingScroll(rememberScrollState())
+                .padding(top = padding.calculateTopPadding())
+                .padding(bottom = LocalDockSpace.current)
                 .padding(horizontal = 16.dp),
         ) {
             if (state.importResult != null) {
@@ -143,62 +151,14 @@ fun ImportScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(8.dp))
-                        Button(onClick = onBack) { Text("完成") }
+                        Button(onClick = { vm.reset(); onBack() }) { Text("完成") }
                     }
                 }
                 Spacer(Modifier.height(24.dp))
                 return@Column
             }
 
-            Text(
-                "选择导入方式。所有解析结果都会先进入预览，确认无误后才写入课表。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 8.dp),
-            )
-            SourceCard(
-                icon = { Icon(Icons.Default.List, null) },
-                title = "Excel / CSV 文件",
-                desc = "支持 .xlsx 和 .csv，推荐先看导入模板",
-                onClick = {
-                    pickFile.launch(
-                        arrayOf(
-                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            "text/csv", "text/comma-separated-values", "text/plain",
-                            "application/json", "application/octet-stream",
-                        )
-                    )
-                },
-            )
-            SourceCard(
-                icon = { Icon(Icons.Default.DateRange, null) },
-                title = "JSON 备份文件",
-                desc = "本应用导出的备份，或按示例 JSON 格式准备",
-                onClick = { pickFile.launch(arrayOf("application/json", "application/octet-stream")) },
-            )
-            SourceCard(
-                icon = { Icon(Icons.Default.Search, null) },
-                title = "课表截图识别",
-                desc = "离线识别中文课表截图（需包含「周一~周日」表头与节次列）",
-                onClick = {
-                    pickImage.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                },
-            )
-            SourceCard(
-                icon = { Icon(Icons.Default.Add, null) },
-                title = "手动添加",
-                desc = "逐门添加课程",
-                onClick = onManualAdd,
-            )
-            SourceCard(
-                icon = { Icon(Icons.Default.List, null) },
-                title = "教务网导入（需联网）",
-                desc = "登录教务网后一键解析选课结果页面",
-                onClick = onOpenWebImport,
-            )
-
+            ImportSources(state, vm, onManualAdd, onOpenWebImport)
             if (state.busy) {
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -218,85 +178,7 @@ fun ImportScreen(
                 }
             }
 
-            if (state.entries.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    buildString {
-                        append(state.sourceLabel)
-                        append(" · 共 ${state.entries.size} 条记录，点击可修改")
-                    },
-                    fontWeight = FontWeight.SemiBold,
-                )
-                // JSON 备份带学期元数据：让用户在预览阶段就知道会合并到哪个学期（同名同起始日合并，否则新建）
-                state.jsonDoc?.let { doc ->
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "内嵌学期：${doc.semester.name} · 开学 ${doc.semester.startDate} · ${doc.semester.totalWeeks} 周",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                var editingIndex by remember { mutableStateOf<Int?>(null) }
-                val reasons = remember(state.entries, state.totalWeeks) {
-                    state.entries.map { ImportPlanner.validate(it, state.totalWeeks) }
-                }
-                // 条目间时间冲突：仅提示不拦导入（勾选变化会实时重算）
-                val conflicts = remember(state.entries, state.totalWeeks) {
-                    ImportPlanner.conflictsAmong(state.entries, state.totalWeeks)
-                }
-                // 一键修复全超界条目：平移进学期内（保持区间形状），修复后红字自动消失
-                if (vm.hasOutOfRangeWeeks()) {
-                    TextButton(onClick = { vm.fixOutOfRangeWeeks() }) {
-                        Text("一键平移超出学期总周数的周次")
-                    }
-                }
-                if (conflicts.isNotEmpty()) {
-                    Text(
-                        "⚠ 有 ${conflicts.size} 条记录与其他所选课程时间冲突（同一天且节次、周次重叠），请确认是否真的要同时保留：",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.padding(vertical = 4.dp),
-                    )
-                }
-                state.entries.forEachIndexed { i, e ->
-                    EntryRow(
-                        entry = e,
-                        reason = reasons[i],
-                        conflicts = conflicts[i],
-                        onToggle = { vm.toggleInclude(i) },
-                        onEdit = { editingIndex = i },
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                val selected = state.entries.count { it.include }
-                Button(
-                    onClick = { vm.confirmImport() },
-                    enabled = selected > 0 && !state.busy,
-                    // heightIn 而非固定 height：大字体下按钮文案折两行不被裁切
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Text("导入所选 $selected 门课程")
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "同名同教师的记录会合并为一门课；导入不会清空已有课程。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                editingIndex?.let { idx ->
-                    EntryEditDialog(
-                        entry = state.entries[idx],
-                        totalWeeks = state.totalWeeks,
-                        slotCount = state.slotCount,
-                        onDismiss = { editingIndex = null },
-                        onSave = {
-                            vm.updateEntry(idx, it)
-                            editingIndex = null
-                        },
-                    )
-                }
-            }
+            ImportPreview(state, vm, freshSemester)
             state.pendingNewSemester?.let { draft ->
                 NewSemesterDialog(
                     draft = draft,
@@ -426,13 +308,13 @@ private fun EntryRow(
         Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = entry.include, onCheckedChange = { onToggle() })
+        Checkbox(enabled = reason == null, checked = entry.include, onCheckedChange = { onToggle() })
         Column(Modifier.weight(1f)) {
             Text(entry.name.ifBlank { "（未命名课程）" }, fontWeight = FontWeight.SemiBold)
             Text(
                 buildString {
                     append(DAY_LABELS.getOrElse(entry.dayOfWeek - 1) { "周?" })
-                    append(" 第${entry.startSlot}-${entry.endSlot}节")
+                    if (entry.startSlot <= 0) append(" 待补节次") else append(" 第${entry.startSlot}-${entry.endSlot}节")
                     append(" · " + (WeeksCodec.label(entry.weeks, 0) ?: "全学期"))
                     if (entry.location.isNotBlank()) append(" · ${entry.location}")
                     if (entry.teacher.isNotBlank()) append(" · ${entry.teacher}")
@@ -440,9 +322,13 @@ private fun EntryRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            entry.alternateName?.let { alternate ->
+                val tip = if (alternate.isBlank()) "课名未能复核" else "课名也可能是「$alternate」"
+                Text("$tip，请核对", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodySmall)
+            }
             reason?.let {
                 Text(
-                    "⚠ $it，已默认不勾选；可点击修改或手动勾选",
+                    "⚠ $it，已默认不勾选；点击修正后可勾选",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -479,12 +365,16 @@ private fun EntryEditDialog(
         title = { Text("编辑记录") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (entry.original.isNotBlank()) Text("原文 · " + entry.original, style = MaterialTheme.typography.bodySmall)
+                entry.alternateName?.takeIf { it.isNotBlank() }?.let { alternate ->
+                    TextButton(onClick = { name = alternate }) { Text("采用复核结果 · $alternate") }
+                }
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("课程") }, singleLine = true)
                 OutlinedTextField(value = teacher, onValueChange = { teacher = it }, label = { Text("教师") }, singleLine = true)
                 OutlinedTextField(value = location, onValueChange = { location = it }, label = { Text("地点") }, singleLine = true)
                 Spacer(Modifier.height(8.dp))
+                DayDropdown(day) { d -> day = d }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    DayDropdown(day) { d -> day = d }
                     Spacer(Modifier.padding(start = 6.dp))
                     SlotDropdown(startSlot, slotCount) { v -> startSlot = v; if (endSlot < v) endSlot = v }
                     Text("~")
@@ -496,16 +386,184 @@ private fun EntryEditDialog(
             }
         },
         confirmButton = {
-            Button(onClick = {
-                onSave(
-                    entry.copy(
-                        name = name.trim(), teacher = teacher.trim(), location = location.trim(),
-                        dayOfWeek = day, startSlot = startSlot, endSlot = endSlot,
-                        weeks = weeks.ifEmpty { entry.weeks },
-                    )
-                )
-            }) { Text("保存") }
+            val edited = entry.copy(
+                name = name.trim(), teacher = teacher.trim(), location = location.trim(), alternateName = null,
+                dayOfWeek = day, startSlot = startSlot, endSlot = endSlot,
+                weeks = weeks, implicitWeeks = entry.implicitWeeks && weeks == entry.weeks,
+            )
+            Button(enabled = weeks.isNotEmpty() && ImportPlanner.validate(edited, totalWeeks) == null,
+                onClick = { onSave(edited) }) { Text("保存") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
+}
+
+@Composable
+private fun ImportSources(
+    state: ImportViewModel.UiState,
+    vm: ImportViewModel,
+    onManualAdd: () -> Unit,
+    onOpenWebImport: () -> Unit,
+) {
+    if (state.busy) return
+    val pickFile = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let { vm.parseFileFromUri(it) } }
+    val pickImage = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri -> uri?.let { vm.parseImage(it) } }
+
+    var mapping by remember { mutableStateOf(false) }
+    if (state.entries.isEmpty() && state.pdf == null && state.mapping == null && state.tables.isEmpty()) {
+        Templates()
+        Text(
+            "选择导入方式。所有解析结果都会先进入预览，确认无误后才写入课表。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
+        SourceCard(
+            icon = { Icon(Icons.AutoMirrored.Filled.List, null) },
+            title = "表格与 PDF",
+            desc = "XLSX、CSV、TSV 或多页 PDF，可直接使用教务表格",
+            onClick = {
+                pickFile.launch(
+                    arrayOf(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        "application/pdf", "text/tab-separated-values", "application/vnd.ms-excel",
+                        "text/csv", "text/comma-separated-values", "text/plain",
+                        "application/json", "application/octet-stream",
+                    )
+                )
+            },
+        )
+        SourceCard(
+            icon = { Icon(Icons.Default.DateRange, null) },
+            title = "JSON 备份文件",
+            desc = "本应用导出的备份，或按示例 JSON 格式准备",
+            onClick = { pickFile.launch(arrayOf("application/json", "application/octet-stream")) },
+        )
+        SourceCard(
+            icon = { Icon(Icons.Default.Search, null) },
+            title = "课表截图识别",
+            desc = "周课表、选课记录或照片 · PNG、JPG、WebP、设备支持的 HEIC",
+            onClick = {
+                pickImage.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+        )
+        SourceCard(
+            icon = { Icon(Icons.Default.Add, null) },
+            title = "手动添加",
+            desc = "逐门添加课程",
+            onClick = onManualAdd,
+        )
+        SourceCard(
+            icon = { Icon(Icons.AutoMirrored.Filled.List, null) },
+            title = "教务网导入（需联网）",
+            desc = "登录教务网后一键解析选课结果页面",
+            onClick = onOpenWebImport,
+        )
+
+    } else {
+        Row {
+            TextButton(onClick = { vm.reset() }) { Text("重选来源") }
+            if (state.mapping != null) TextButton(onClick = { mapping = true }) { Text("手动对应列") }
+        }
+        state.pdf?.let { PageSelection(it, vm) }
+        if (state.tables.isNotEmpty()) {
+            DropdownPicker("选择工作表", state.tables.map { it.name }) { vm.selectSheet(state.tables[it]) }
+        }
+        if (mapping) state.mapping?.let { ColumnMapping(it, vm) { mapping = false } }
+    }
+
+}
+
+@Composable
+private fun ImportPreview(state: ImportViewModel.UiState, vm: ImportViewModel, freshSemester: Boolean) {
+    if (state.entries.isNotEmpty() && !state.busy) {
+        Spacer(Modifier.height(14.dp))
+        Text(
+            buildString {
+                append(state.sourceLabel)
+                append(" · 共 ${state.entries.size} 条记录，点击可修改")
+            },
+            fontWeight = FontWeight.SemiBold,
+        )
+        // JSON 备份带学期元数据：让用户在预览阶段就知道会合并到哪个学期（同名同起始日合并，否则新建）
+        Text("目标学期 · " + state.targetName, color = MaterialTheme.colorScheme.primary)
+        state.jsonDoc?.takeUnless { freshSemester }?.let { doc ->
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "内嵌学期：${doc.semester.name} · 开学 ${doc.semester.startDate} · ${doc.semester.totalWeeks} 周",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        var editingIndex by remember { mutableStateOf<Int?>(null) }
+        TextButton(onClick = { editingIndex = state.entries.size }, enabled = !state.busy) { Text("＋ 补录课程") }
+        val reasons = remember(state.entries, state.totalWeeks) {
+            state.entries.map { ImportPlanner.validate(it, state.totalWeeks) }
+        }
+        // 条目间时间冲突：仅提示不拦导入（勾选变化会实时重算）
+        val conflicts = remember(state.entries, state.totalWeeks) {
+            ImportPlanner.conflictsAmong(state.entries, state.totalWeeks)
+        }
+        // 一键修复全超界条目：平移进学期内（保持区间形状），修复后红字自动消失
+        if (vm.hasOutOfRangeWeeks()) {
+            TextButton(onClick = { vm.fixOutOfRangeWeeks() }) {
+                Text("一键平移超出学期总周数的周次")
+            }
+        }
+        if (conflicts.isNotEmpty()) {
+            Text(
+                "⚠ 有 ${conflicts.size} 条记录与其他所选课程时间冲突（同一天且节次、周次重叠），请确认是否真的要同时保留：",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.padding(vertical = 4.dp),
+            )
+        }
+        state.entries.forEachIndexed { i, e ->
+            EntryRow(
+                entry = e,
+                reason = reasons[i],
+                conflicts = conflicts[i],
+                onToggle = { vm.toggleInclude(i) },
+                onEdit = { editingIndex = i },
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        val selected = state.entries.count { it.include }
+        Button(
+            onClick = { vm.confirmImport() },
+            enabled = selected > 0 && !state.busy,
+            // heightIn 而非固定 height：大字体下按钮文案折两行不被裁切
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) {
+            Text("导入所选 $selected 门课程")
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "同名同教师的记录会合并为一门课；导入不会清空已有课程。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        editingIndex?.let { idx ->
+            EntryEditDialog(
+                entry = state.entries.getOrNull(idx) ?: ParsedEntry(
+                    name = "", dayOfWeek = 0, startSlot = 0, endSlot = 0,
+                    weeks = (1..state.totalWeeks).toSet(), implicitWeeks = true,
+                ),
+                totalWeeks = state.totalWeeks,
+                slotCount = state.slotCount,
+                onDismiss = { editingIndex = null },
+                onSave = {
+                    if (idx == state.entries.size) vm.appendEntry(it) else vm.updateEntry(idx, it)
+                    editingIndex = null
+                },
+            )
+        }
+    }
 }

@@ -1,5 +1,10 @@
 package com.balsam.timetable.ui.restore
 
+import com.balsam.timetable.ui.fadingScroll
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.TopAppBarDefaults
+import com.balsam.timetable.ui.scrollPageSafeArea
+import com.balsam.timetable.ui.ScrollGlassTopBar
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -14,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -65,21 +69,28 @@ fun RestoreScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("从备份恢复") },
-                navigationIcon = {
-                    IconButton(onClick = { if (state.selected != null) vm.backToList() else onBack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-            )
+            ScrollGlassTopBar {
+                TopAppBar(
+                    title = { Text("从备份恢复") },
+                    navigationIcon = {
+                        IconButton(onClick = { if (state.selected != null) vm.backToList() else onBack() }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+            }
         },
     ) { padding ->
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .scrollPageSafeArea(padding)
+                .fadingScroll(rememberScrollState())
+                .padding(top = padding.calculateTopPadding())
                 .padding(horizontal = 16.dp),
         ) {
             state.error?.let {

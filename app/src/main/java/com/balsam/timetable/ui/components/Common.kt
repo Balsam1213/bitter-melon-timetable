@@ -45,7 +45,7 @@ fun DropdownPicker(
 @Composable
 fun DayDropdown(selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
     DropdownPicker(
-        display = DAY_LABELS.getOrElse(selected - 1) { "周一" },
+        display = DAY_LABELS.getOrElse(selected - 1) { "选星期" },
         options = DAY_LABELS,
         modifier = modifier,
         onSelect = { onSelect(it + 1) },
@@ -55,7 +55,7 @@ fun DayDropdown(selected: Int, modifier: Modifier = Modifier, onSelect: (Int) ->
 @Composable
 fun SlotDropdown(selected: Int, count: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
     DropdownPicker(
-        display = "第${selected}节",
+        display = if (selected <= 0) "节次" else "第${selected}节",
         options = (1..count).map { "第${it}节" },
         modifier = modifier,
         onSelect = { onSelect(it + 1) },

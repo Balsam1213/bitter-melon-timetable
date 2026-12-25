@@ -1,6 +1,7 @@
 package com.balsam.timetable.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
@@ -12,10 +13,10 @@ data class BadgeColors(val bg: Color, val fg: Color)
  */
 @Composable
 fun offDayBadgeColors(): BadgeColors =
-    if (isSystemInDarkTheme()) BadgeColors(Color(0xFF8C1D18), Color(0xFFF9DEDC))
+    if (MaterialTheme.colorScheme.surface.luminance() < .5f) BadgeColors(Color(0xFF8C1D18), Color(0xFFF9DEDC))
     else BadgeColors(Color(0xFFF9DEDC), Color(0xFF410E0B))
 
 @Composable
 fun makeupDayBadgeColors(): BadgeColors =
-    if (isSystemInDarkTheme()) BadgeColors(Color(0xFF5D4200), Color(0xFFFFE08B))
+    if (MaterialTheme.colorScheme.surface.luminance() < .5f) BadgeColors(Color(0xFF5D4200), Color(0xFFFFE08B))
     else BadgeColors(Color(0xFFFFDFB0), Color(0xFF4A2E00))

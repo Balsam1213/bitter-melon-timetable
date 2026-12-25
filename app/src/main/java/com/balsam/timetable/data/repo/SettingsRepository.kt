@@ -15,6 +15,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.balsam.timetable.data.holiday.HolidaySyncClient
 import com.balsam.timetable.data.model.AppSettings
 import com.balsam.timetable.data.model.ColorTheme
+import com.balsam.timetable.data.model.Appearance
 import com.balsam.timetable.data.model.DayStatus
 import com.balsam.timetable.data.model.HolidayCalendar
 import com.balsam.timetable.data.model.HolidayFetch
@@ -94,6 +95,7 @@ class SettingsRepository(private val context: Context) {
         val HOLIDAY_SKIP = booleanPreferencesKey("holiday_skip_enabled")
         val TEXT_SCALE = stringPreferencesKey("text_scale")
         val COMPACT_GRID = booleanPreferencesKey("compact_grid")
+        val APPEARANCE = stringPreferencesKey("appearance_mode")
         val COLOR_THEME = stringPreferencesKey("color_theme")
         val AUTO_BACKUP = booleanPreferencesKey("auto_backup_enabled")
         val LAST_BACKUP_TIME = longPreferencesKey("last_backup_time")
@@ -118,6 +120,19 @@ class SettingsRepository(private val context: Context) {
         val UPDATE_LAST_CHECK = longPreferencesKey("update_last_check")
         /** 「忽略此版本」的 tag（如 v1.7.0）；只抑制自动检查弹窗，手动检查不受影响 */
         val UPDATE_IGNORED = stringPreferencesKey("update_ignored")
+    }
+
+    private val sortKey = stringPreferencesKey("semester_sort")
+    private val orderKey = stringPreferencesKey("semester_order")
+
+    val semesterOrder = context.settingsStore.data.map { prefs ->
+        val ids = prefs[orderKey].orEmpty().split(',').mapNotNull { it.toLongOrNull() }.distinct()
+        prefs[sortKey].orEmpty() to ids
+    }
+
+    suspend fun saveSemesterOrder(mode: String, ids: List<Long>) = context.settingsStore.edit {
+        it[sortKey] = mode
+        it[orderKey] = ids.joinToString(",")
     }
 
     val webImportUrl: Flow<String> = context.settingsStore.data.map { p ->
@@ -157,6 +172,7 @@ class SettingsRepository(private val context: Context) {
         textScale = TextScale.from(p[Keys.TEXT_SCALE]),
         compactGrid = p[Keys.COMPACT_GRID] ?: false,
         colorTheme = ColorTheme.from(p[Keys.COLOR_THEME]),
+        appearance = Appearance.from(p[Keys.APPEARANCE]),
         autoBackupEnabled = p[Keys.AUTO_BACKUP] ?: true,
         homeViewMode = HomeViewMode.from(p[Keys.HOME_VIEW_MODE]),
         updateAutoCheck = p[Keys.UPDATE_AUTO_CHECK] ?: false,
@@ -169,6 +185,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setShowWeekend(v: Boolean) = context.settingsStore.edit { it[Keys.SHOW_WEEKEND] = v }
     suspend fun setTextScale(v: TextScale) = context.settingsStore.edit { it[Keys.TEXT_SCALE] = v.name }
     suspend fun setCompactGrid(v: Boolean) = context.settingsStore.edit { it[Keys.COMPACT_GRID] = v }
+    suspend fun setAppearance(v: Appearance) = context.settingsStore.edit { it[Keys.APPEARANCE] = v.name }
     suspend fun setColorTheme(v: ColorTheme) = context.settingsStore.edit { it[Keys.COLOR_THEME] = v.name }
     suspend fun setAutoBackupEnabled(v: Boolean) = context.settingsStore.edit { it[Keys.AUTO_BACKUP] = v }
 

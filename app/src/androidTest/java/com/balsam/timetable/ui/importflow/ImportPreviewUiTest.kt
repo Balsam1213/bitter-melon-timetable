@@ -80,8 +80,6 @@ class ImportPreviewUiTest {
 
     @Test
     fun 预览页标注无效与冲突条目且无效默认不勾选() {
-        // 先 setContent 再注入：ImportScreen 首帧有 LaunchedEffect(Unit){vm.reset()}，
-        // 注入若发生在其之前会被清空（时序竞态）
         setContent()
         vm.loadExternal(entries())
         compose.waitUntil(5_000) {
@@ -128,5 +126,151 @@ class ImportPreviewUiTest {
         // 平移进学期内（17-20、16 周学期 → 13-16）且自动勾选
         assertEquals((13..16).toSet(), vm.ui.value.entries[0].weeks)
         assertEquals(true, vm.ui.value.entries[0].include)
+    }
+
+    @Test
+    fun 旧版备份仅写入修改后勾选的记录() {
+        val json = """
+            {"version":1,"semester":{"name":"当前学期","startDate":"2026-09-07","totalWeeks":16},
+             "entries":[{"name":"英语","day":2,"startSlot":3,"endSlot":4},
+                        {"name":"体育","day":1,"startSlot":1,"endSlot":2}]}
+        """.trimIndent()
+        vm.parseFile(json.toByteArray(), "旧课表.json")
+        compose.waitUntil(5000) { vm.ui.value.entries.size == 2 }
+        vm.updateEntry(0, vm.ui.value.entries.first().copy(name = "大学英语", location = "A321"))
+        vm.toggleInclude(1)
+        vm.confirmImport()
+        compose.waitUntil(5000) { vm.ui.value.importResult != null }
+        runBlocking {
+            val repo = Graph.repository
+            val current = checkNotNull(repo.currentSemesterOnce())
+            val course = repo.coursesOnce(current.id).single()
+            assertEquals("大学英语", course.course.name)
+            assertEquals("A321", course.lessons.single().location)
+        }
+    }
+
+    @Test
+    fun 新学期绑定后切换当前学期不会改变目标() {
+        val id = runBlocking {
+            vm.bindSemester(true)
+            val repo = Graph.repository
+            val original = checkNotNull(repo.currentSemesterOnce()).id
+            repo.createSemester("另一个学期", "2027-02-01", 20, setCurrent = true)
+            original
+        }
+        vm.loadExternal(entries())
+        compose.waitUntil(5000) { vm.ui.value.entries.isNotEmpty() }
+        assertEquals(id, vm.ui.value.targetId)
+        vm.confirmImport()
+        compose.waitUntil(5000) { vm.ui.value.importResult != null }
+        assertEquals(3, runBlocking { Graph.repository.coursesOnce(id).size })
+    }
+
+    @Test
+    fun 三份模板回导及多表选择() {
+        val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+        val csv = assets.open("templates/list.csv").use { it.readBytes() } + "\n周一,1-2,英语".toByteArray()
+        vm.parseFile(csv, "选课.csv")
+        compose.waitUntil(5000) { vm.ui.value.entries.isNotEmpty() }
+        assertEquals("英语", vm.ui.value.entries.single().name)
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { zip ->
+            listOf("list", "grid").forEachIndexed { index, name ->
+                val xml = java.util.zip.ZipInputStream(assets.open("templates/$name.xlsx")).use { input ->
+                    while (checkNotNull(input.nextEntry).name != "xl/worksheets/sheet1.xml") input.closeEntry()
+                    input.readBytes().decodeToString()
+                }
+                val fields = if (index == 0) listOf("周一", "1-2", "英语") else listOf("1-2", "数学\n李老师\nA101\n1-16周")
+                val cells = fields.mapIndexed { i, value ->
+                    """<c r="${'A' + i}2" t="inlineStr"><is><t>$value</t></is></c>"""
+                }.joinToString("")
+                val body = xml.substringBefore("</row>") + "</row><row>$cells</row></sheetData></worksheet>"
+                zip.putNextEntry(java.util.zip.ZipEntry("xl/worksheets/sheet${index + 1}.xml"))
+                zip.write(body.toByteArray())
+                zip.closeEntry()
+            }
+        }
+        vm.parseFile(out.toByteArray(), "工作簿.xlsx")
+        compose.waitUntil(5000) { vm.ui.value.tables.size == 2 }
+        for ((i, sheet) in vm.ui.value.tables.withIndex()) {
+            vm.selectSheet(sheet)
+            compose.waitUntil(5000) { !vm.ui.value.busy }
+            val entry = vm.ui.value.entries.single()
+            assertEquals(if (i == 0) "英语" else "数学", entry.name)
+            assertEquals(2, entry.endSlot)
+            if (i == 1) assertEquals("A101", entry.location)
+        }
+    }
+
+    @Test
+    fun 长截图与多页文档离线识别() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 50f }
+        val longImage = android.graphics.Bitmap.createBitmap(1400, 4500, android.graphics.Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(longImage).apply {
+            drawColor(android.graphics.Color.WHITE)
+            drawText("高等数学 周三 第三节", 60f, 160f, paint)
+            drawText("大学英语 周五 第5节", 60f, 4100f, paint)
+        }
+        val png = java.io.File(context.cacheDir, "long.png")
+        png.outputStream().use { longImage.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        longImage.recycle()
+        vm.parseImage(android.net.Uri.fromFile(png))
+        compose.waitUntil(30000) { !vm.ui.value.busy }
+        val rows = vm.ui.value.entries
+        check(rows.any { "数学" in it.original } && rows.any { "英语" in it.original }) { vm.ui.value.toString() }
+        val pdf = java.io.File(context.cacheDir, "pages.pdf")
+        val doc = android.graphics.pdf.PdfDocument()
+        try {
+            listOf("大学英语", "大学物理", "高等数学").forEachIndexed { i, name ->
+                val page = doc.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(1200, 800, i + 1).create())
+                page.canvas.drawText("$name 周三 第3节", 60f, 160f, paint)
+                doc.finishPage(page)
+            }
+            pdf.outputStream().use { doc.writeTo(it) }
+        } finally {
+            doc.close()
+        }
+        vm.parseFileFromUri(android.net.Uri.fromFile(pdf))
+        compose.waitUntil(5000) { !vm.ui.value.busy }
+        vm.selectPages(checkNotNull(vm.ui.value.pdf), setOf(0, 2))
+        compose.waitUntil(30000) { !vm.ui.value.busy }
+        val pages = vm.ui.value.entries.map { it.original.substringBefore(" ·") }.distinct()
+        assertEquals(listOf("第 1 页", "第 3 页"), pages)
+    }
+
+    @Test
+    fun 五天七天与裁切的课表图片() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 44f
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+        for (days in listOf(5, 7, 0)) {
+            val bitmap = android.graphics.Bitmap.createBitmap(2100, 900, android.graphics.Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(bitmap).apply {
+                drawColor(android.graphics.Color.WHITE)
+                repeat(days) { i -> drawText("周" + "一二三四五六日"[i], 270f + 270f * i, 100f, paint) }
+                if (days > 0) repeat(3) { i -> drawText((i + 1).toString(), 65f, 300f + 220f * i, paint) }
+                drawText("高等数学", 540f, 300f, paint)
+                drawText("大学英语", 1080f, 520f, paint)
+            }
+            val png = java.io.File(context.cacheDir, "grid$days.png")
+            png.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+            vm.parseImage(android.net.Uri.fromFile(png))
+            compose.waitUntil(30000) { !vm.ui.value.busy }
+            val result = vm.ui.value
+            val math = checkNotNull(result.entries.find { "高等" in it.name }) { result.toString() }
+            check(math.name == "高等数学" || (!math.include && math.alternateName == "高等数学")) { result.toString() }
+            if (days == 0) {
+                assertEquals(false, math.include)
+                assertEquals(0, math.dayOfWeek)
+            } else {
+                assertEquals(result.toString(), 2, math.dayOfWeek)
+                assertEquals(result.toString(), 1, math.startSlot)
+            }
+        }
     }
 }

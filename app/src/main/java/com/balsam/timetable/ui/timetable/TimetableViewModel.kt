@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -35,9 +36,6 @@ class TimetableViewModel : ViewModel() {
 
     private val repo = Graph.repository
     private val settingsRepo = Graph.settingsRepository
-
-    /** null = 跟随本周 */
-    private val selectedWeek = MutableStateFlow<Int?>(null)
 
     /** 每半分钟一次时钟：驱动今日视图的上课中/倒计时状态与跨午夜翻日 */
     private val minuteTick = flow {
@@ -67,9 +65,9 @@ class TimetableViewModel : ViewModel() {
     }
 
     val uiState: StateFlow<UiState> =
-        combine(repo.currentSemester(), selectedWeek, settingsRepo.settings.distinctUntilChanged()) { s, w, st ->
-            Triple(s, w, st)
-        }.flatMapLatest { (semester, selWeek, settings) ->
+        combine(repo.currentSemester(), settingsRepo.settings.distinctUntilChanged()) { s, st ->
+            s to st
+        }.flatMapLatest { (semester, settings) ->
             if (semester == null) {
                 flowOf(UiState.Empty)
             } else {
@@ -81,7 +79,7 @@ class TimetableViewModel : ViewModel() {
                 ) { slots, courses, holidays, now ->
                     val today = now.toLocalDate()
                     val todayWeek = WeekLogic.weekOf(today, semester.startDate, semester.totalWeeks)
-                    val week = selWeek ?: todayWeek ?: 1
+                    val week = todayWeek ?: 1
                     // 今天按哪张课表：调休上班日映射周几；放假日 UI 层显示放假态
                     val dow = holidays.effectiveDayOfWeek(today)
                     val todayLessons = TodayLogic.todayLessons(now.toLocalTime(), dow, todayWeek, slots, courses)
@@ -104,6 +102,13 @@ class TimetableViewModel : ViewModel() {
     enum class BannerKind { REMINDER, BACKUP, BACKUP_NEVER }
 
     data class HomeBanner(val kind: BannerKind, val text: String)
+
+    // A dismissal is for this app session, not one destination composition or a permanent preference.
+    private companion object {
+        val dismissedBanners = MutableStateFlow(emptySet<BannerKind>())
+    }
+
+    fun dismissBanner(kind: BannerKind) = dismissedBanners.update { it + kind }
 
     /** 回前台时 bump 一次：权限授予/撤销只有回到应用才可能变化 */
     private val bannerRefresh = MutableStateFlow(0)
@@ -144,6 +149,8 @@ class TimetableViewModel : ViewModel() {
                 BannerKind.BACKUP_NEVER -> HomeBanner(BannerKind.BACKUP_NEVER, "本学期的课程还没备份过，点此去设置开启自动备份")
                 null -> null
             }
+        }.combine(dismissedBanners) { candidate, dismissed ->
+            candidate?.takeUnless { it.kind in dismissed }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private fun hasNotificationPermission(): Boolean {
@@ -164,10 +171,6 @@ class TimetableViewModel : ViewModel() {
 
     fun setCurrentSemester(id: Long) {
         viewModelScope.launch { repo.setCurrentSemester(id) }
-    }
-
-    fun selectWeek(week: Int?) {
-        selectedWeek.value = week
     }
 
     fun setViewMode(mode: HomeViewMode) {

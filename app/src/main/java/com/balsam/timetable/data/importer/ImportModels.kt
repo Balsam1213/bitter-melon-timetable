@@ -74,5 +74,14 @@ data class ParsedEntry(
     val endSlot: Int = 1,
     val weeks: Set<Int> = (1..16).toSet(),
     val include: Boolean = true,
+    val original: String = "",
+    val implicitWeeks: Boolean = false,
+    val alternateName: String? = null,
 ) : java.io.Serializable
 
+
+fun ParsedEntry.forTerm(total: Int): ParsedEntry {
+    if (!implicitWeeks) return this
+    val pattern = WeeksCodec.toRange(weeks)?.third ?: WeekPattern.EVERY
+    return copy(weeks = WeeksCodec.fromRange(1, total, pattern))
+}

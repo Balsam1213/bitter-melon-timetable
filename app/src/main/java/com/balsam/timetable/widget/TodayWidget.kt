@@ -5,17 +5,13 @@ import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.LocalSize
-import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
-import androidx.glance.appwidget.action.actionStartActivity
-import androidx.glance.appwidget.background
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.SizeMode
@@ -25,7 +21,6 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
-import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
@@ -34,7 +29,6 @@ import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import androidx.glance.unit.ColorProvider
 import com.balsam.timetable.data.model.WeekLogic
 import com.balsam.timetable.ui.MainActivity
 import java.time.LocalTime
@@ -126,7 +120,7 @@ class TodayWidget : GlanceAppWidget() {
         val openIntent = Intent(context, MainActivity::class.java)
         provideContent {
             val views by Widgets.views.collectAsState()
-            GlanceTheme(colors = widgetColors(views.theme)) {
+            GlanceTheme(colors = widgetColors(views.theme, views.appearance)) {
                 val data = views.today ?: WidgetData("数据加载失败", "", emptyList(), "数据加载失败，点这里重试")
                 Content(data, openIntent)
             }
@@ -135,14 +129,7 @@ class TodayWidget : GlanceAppWidget() {
 
     @Composable
     private fun Content(data: WidgetData, openIntent: Intent) {
-        Column(
-            GlanceModifier
-                .fillMaxSize()
-                .padding(11.dp)
-                .background(GlanceTheme.colors.surface)
-                .cornerRadius(20.dp)
-                .clickable(onClick = actionStartActivity(openIntent)),
-        ) {
+        WidgetGlassPanel(openIntent, 11.dp, 20.dp) {
             // 头部：日期 + 周次胶囊徽章
             Row(
                 GlanceModifier.fillMaxWidth(),
@@ -258,21 +245,18 @@ class TodayWidget : GlanceAppWidget() {
 
     @Composable
     private fun CourseRow(r: RowData) {
-        val ctx = androidx.glance.LocalContext.current
         val done = r.status == STATUS_DONE
         val running = r.running
         // 进行中用容器色高亮整卡；已结束背景不变，仅淡化文字
         val cardBg = if (running) GlanceTheme.colors.primaryContainer else GlanceTheme.colors.surfaceVariant
+        // Keep the day/night providers intact through RemoteViews. Resolving their actual colors
+        // here makes text retain yesterday's light-mode ink after the host switches to dark mode.
         val nameColor = when {
-            done -> ColorProvider(GlanceTheme.colors.onSurface.getColor(ctx).copy(alpha = 0.42f))
+            done -> GlanceTheme.colors.onSurfaceVariant
             running -> GlanceTheme.colors.onPrimaryContainer
             else -> GlanceTheme.colors.onSurface
         }
-        val subColor = when {
-            done -> ColorProvider(GlanceTheme.colors.onSurfaceVariant.getColor(ctx).copy(alpha = 0.45f))
-            running -> ColorProvider(GlanceTheme.colors.onPrimaryContainer.getColor(ctx).copy(alpha = 0.78f))
-            else -> GlanceTheme.colors.onSurfaceVariant
-        }
+        val subColor = if (running) GlanceTheme.colors.onPrimaryContainer else GlanceTheme.colors.onSurfaceVariant
 
         Row(
             GlanceModifier.fillMaxWidth(),
@@ -309,73 +293,69 @@ class TodayWidget : GlanceAppWidget() {
                     Box(
                         GlanceModifier
                             .size(if (done) 6.dp else 8.dp)
-                            .background(
-                                ColorProvider(
-                                    GlanceTheme.colors.onSurfaceVariant
-                                        .getColor(ctx)
-                                        .copy(alpha = if (done) 0.30f else 0.55f)
-                                )
-                            )
+                            .background(if (done) GlanceTheme.colors.outline else GlanceTheme.colors.primary)
                             .cornerRadius(50.dp),
                     ) {}
                 }
             }
-            // 课程卡片
-            Row(
-                GlanceModifier
-                    .defaultWeight()
-                    .background(cardBg)
+            // 课程卡片：细边框与有色磨砂底，保留原内容尺寸。
+            Box(
+                GlanceModifier.defaultWeight()
+                    .background(if (running) GlanceTheme.colors.primary else GlanceTheme.colors.outline)
                     .cornerRadius(13.dp)
-                    .padding(horizontal = 11.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(1.dp),
             ) {
-                Column(GlanceModifier.width(46.dp)) {
+                Row(
+                    GlanceModifier.fillMaxWidth()
+                        .background(cardBg)
+                        .cornerRadius(12.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(GlanceModifier.width(46.dp)) {
+                        Text(
+                            r.start,
+                            style = TextStyle(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = nameColor,
+                            ),
+                            maxLines = 1,
+                        )
+                        if (r.end.isNotBlank()) {
+                            Text(
+                                r.end,
+                                style = TextStyle(fontSize = 10.sp, color = subColor),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    Spacer(GlanceModifier.width(10.dp))
                     Text(
-                        r.start,
+                        r.name,
+                        modifier = GlanceModifier.defaultWeight(),
                         style = TextStyle(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            fontWeight = if (running) FontWeight.Bold else FontWeight.Medium,
                             color = nameColor,
                         ),
-                        maxLines = 1,
+                        maxLines = 2,
                     )
-                    if (r.end.isNotBlank()) {
+                    Spacer(GlanceModifier.width(6.dp))
+                    if (r.location.isNotBlank()) {
                         Text(
-                            r.end,
-                            style = TextStyle(fontSize = 10.sp, color = subColor),
+                            r.location,
+                            style = TextStyle(fontSize = 11.sp, color = subColor),
                             maxLines = 1,
                         )
                     }
-                }
-                Spacer(GlanceModifier.width(10.dp))
-                Text(
-                    r.name,
-                    modifier = GlanceModifier.defaultWeight(),
-                    style = TextStyle(
-                        fontSize = 13.sp,
-                        fontWeight = if (running) FontWeight.Bold else FontWeight.Medium,
-                        color = nameColor,
-                    ),
-                    maxLines = 2,
-                )
-                Spacer(GlanceModifier.width(6.dp))
-                if (r.location.isNotBlank()) {
-                    Text(
-                        r.location,
-                        style = TextStyle(fontSize = 11.sp, color = subColor),
-                        maxLines = 1,
-                    )
                 }
             }
         }
     }
 
     @Composable
-    private fun railColor(): ColorProvider = ColorProvider(
-        GlanceTheme.colors.onSurfaceVariant
-            .getColor(androidx.glance.LocalContext.current)
-            .copy(alpha = 0.28f)
-    )
+    private fun railColor() = GlanceTheme.colors.outline
 
 
     private companion object {

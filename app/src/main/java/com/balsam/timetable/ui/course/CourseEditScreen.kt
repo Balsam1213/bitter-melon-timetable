@@ -1,5 +1,10 @@
 package com.balsam.timetable.ui.course
 
+import com.balsam.timetable.ui.fadingScroll
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.TopAppBarDefaults
+import com.balsam.timetable.ui.scrollPageSafeArea
+import com.balsam.timetable.ui.ScrollGlassTopBar
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -55,14 +59,20 @@ fun CourseEditScreen(courseId: Long, onBack: () -> Unit) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(if (state.isNew) "添加课程" else "编辑课程") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-            )
+            ScrollGlassTopBar {
+                TopAppBar(
+                    title = { Text(if (state.isNew) "添加课程" else "编辑课程") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+            }
         },
     ) { padding ->
         when {
@@ -105,9 +115,10 @@ internal fun CourseForm(
     Column(
         Modifier
             .fillMaxSize()
-            .padding(padding)
+            .scrollPageSafeArea(padding)
             .imePadding()
-            .verticalScroll(rememberScrollState())
+            .fadingScroll(rememberScrollState())
+            .padding(top = padding.calculateTopPadding())
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         OutlinedTextField(

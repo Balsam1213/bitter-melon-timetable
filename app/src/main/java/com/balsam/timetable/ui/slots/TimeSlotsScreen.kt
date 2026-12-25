@@ -1,5 +1,12 @@
 package com.balsam.timetable.ui.slots
 
+import com.balsam.timetable.ui.fadingEdges
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.TopAppBarDefaults
+import com.balsam.timetable.ui.scrollPageSafeArea
+import com.balsam.timetable.ui.ScrollGlassTopBar
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,26 +53,34 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.balsam.timetable.data.db.TimeSlot
+import com.balsam.timetable.ui.GlassFab
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimeSlotsScreen(onBack: () -> Unit, vm: TimeSlotsViewModel = viewModel()) {
     val state by vm.ui.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<TimeSlot?>(null) }
+    val listScroll = rememberLazyListState()
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("节次时间") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-            )
+            ScrollGlassTopBar {
+                TopAppBar(
+                    title = { Text("节次时间") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+            }
         },
         floatingActionButton = {
-            androidx.compose.material3.ExtendedFloatingActionButton(
+            GlassFab(
                 onClick = { vm.addSlot() },
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 text = { Text("添加节次") },
@@ -79,7 +94,12 @@ fun TimeSlotsScreen(onBack: () -> Unit, vm: TimeSlotsViewModel = viewModel()) {
             state.semester == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Text("还没有当前学期", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            else -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+            else -> LazyColumn(
+                modifier = Modifier.fillMaxSize().scrollPageSafeArea(padding)
+                    .padding(horizontal = 16.dp).fadingEdges(listScroll),
+                state = listScroll,
+                contentPadding = PaddingValues(top = padding.calculateTopPadding()),
+            ) {
                 item {
                     Text(
                         "每节课的起止时间。上午、下午、晚上之间的空档会自动作为午休 / 晚休显示在课表中。",

@@ -304,11 +304,14 @@ class TimetableRepository(private val db: AppDatabase) {
     }
 
     /** 导入本应用导出的 JSON 文档；学期同名同起始日则合并，否则新建并设为当前 */
-    suspend fun importFromDoc(doc: ExportDoc): ImportResult {
+    suspend fun importFromDoc(
+        doc: ExportDoc,
+        entries: List<ParsedEntry> = doc.entries.map { it.toParsedEntry() },
+    ): ImportResult {
         val result = db.withTransaction {
             val existing = db.semesterDao().byNameAndStart(doc.semester.name, doc.semester.startDate)
             val semesterId = existing?.id ?: insertSemesterFromDoc(doc)
-            writeImportEntries(semesterId, doc.entries.map { it.toParsedEntry() }, clearExisting = false)
+            writeImportEntries(semesterId, entries, clearExisting = false)
         }
         changed()
         return result

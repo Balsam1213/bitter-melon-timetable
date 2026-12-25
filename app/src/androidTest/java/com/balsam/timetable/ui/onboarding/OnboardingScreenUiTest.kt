@@ -77,7 +77,7 @@ class OnboardingScreenUiTest {
 
         compose.onNodeWithText("创建学期，下一步").performClick()
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Excel / CSV 文件").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("表格与 PDF").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("课表截图识别").assertExists()
         compose.onNodeWithText("教务网导入（需联网）").assertExists()

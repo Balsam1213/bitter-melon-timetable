@@ -57,19 +57,17 @@ class RowMapperTest {
     }
 
     @Test
-    fun `周次缺省时从节次与单双周列推导`() {
-        // 无开始/结束周列：rangeIn(节次 + 单双周) 兜底，取两列数字的全域
-        // 「1-2」+「3-4周 单周」→ 1-4 周的单周 {1,3}
+    fun `明确周次不混入节次`() {
         val rows = listOf(
             listOf("周一", "1-2", "高等数学", "", "A101", "", "", "3-4周 单周"),
         )
         val entries = RowMapper.fromRows(rows)
         assertEquals(1, entries.size)
-        assertEquals(setOf(1, 3), entries.first().weeks)
+        assertEquals(setOf(3), entries.first().weeks)
     }
 
     @Test
-    fun `节次与周次都无数字时默认 1-16`() {
+    fun `缺节次保留待补且周次默认全学期`() {
         // 节次列留空（不能用「节」，它会被表头检测识别成列名）
         val rows = listOf(
             listOf("周一", "", "高等数学", "", "A101", "", "", ""),
@@ -77,23 +75,45 @@ class RowMapperTest {
         val entries = RowMapper.fromRows(rows)
         assertEquals(1, entries.size)
         assertEquals((1..16).toSet(), entries.first().weeks)
-        assertEquals(1, entries.first().startSlot)
-        assertEquals(1, entries.first().endSlot)
+        assertEquals(0, entries.first().startSlot)
+        assertEquals(0, entries.first().endSlot)
     }
 
     @Test
-    fun `无效行被跳过`() {
+    fun `无效行保留原文并标记待修正`() {
         val rows = listOf(
             listOf("星期", "节次", "课程名称"),
-            listOf("", "1-2", "无名课程"), // 课名为空 → 丢弃
-            listOf("周八", "1-2", "星期无效"), // 星期解析失败 → 丢弃
-            listOf("周一", "", "节次缺失兜底第1节"), // 节次缺失 → 默认 (1,1)
+            listOf("", "1-2", "无名课程"),
+            listOf("周八", "1-2", "星期无效"),
+            listOf("周一", "", "节次缺失"),
         )
         val entries = RowMapper.fromRows(rows)
-        assertEquals(1, entries.size)
-        assertEquals("节次缺失兜底第1节", entries.first().name)
-        assertEquals(1, entries.first().startSlot)
-        assertEquals(1, entries.first().endSlot)
+        assertEquals(3, entries.size)
+        assertTrue(entries.all { it.original.contains(it.name) && ImportPlanner.validate(it, 16) != null })
+    }
+
+    @Test
+    fun `标题行与乱序TSV保留显式周次`() {
+        val rows = TextParsers.parseCsv("课表\n课程名称\t上课时间\n英语\t1-16周 周三 第3-4节\n体育\t周四 第5节")
+        val entries = RowMapper.fromRows(rows).map { it.forTerm(20) }
+        assertEquals(2, entries.size)
+        assertEquals(3, entries.first().dayOfWeek)
+        assertEquals(4, entries.first().endSlot)
+        assertEquals((1..16).toSet(), entries.first().weeks)
+        assertEquals((1..20).toSet(), entries.last().weeks)
+    }
+
+    @Test
+    fun `五日网格合并连堂`() {
+        val rows = listOf(
+            listOf("节次", "周一", "周二", "周三", "周四", "周五"),
+            listOf("1", "高等数学\nA101\n1-16周"),
+            listOf("2", "高等数学\nA101\n1-16周"),
+        )
+        val entry = RowMapper.fromRows(rows, 20).single()
+        assertEquals(2, entry.endSlot)
+        assertEquals("高等数学", entry.name)
+        assertEquals(16, entry.weeks.max())
     }
 
     @Test
@@ -132,8 +152,7 @@ class RowMapperTest {
         assertEquals(1, entries.size)
         assertEquals("", entries.first().teacher)
         assertEquals("", entries.first().location)
-        // 已知兜底口径：周次列缺失时从节次列推导区间（此处 1-2 节 → 1-2 周）
-        assertEquals(setOf(1, 2), entries.first().weeks)
+        assertEquals((1..16).toSet(), entries.first().weeks)
     }
 
     @Test
@@ -154,5 +173,17 @@ class RowMapperTest {
         )
         val entries = RowMapper.fromRows(rows)
         assertEquals((1..999).toSet(), entries.first().weeks)
+    }
+
+    @Test
+    fun 截图残行保留原文并识别汉字节次() {
+        val partial = checkNotNull(OcrParser.candidate("高等数学 第三节"))
+        assertEquals("高等数学 第三节", partial.original)
+        assertEquals(3, partial.startSlot)
+        assertEquals(false, partial.include)
+        val entry = checkNotNull(OcrParser.candidate("大学英语 第3周 星期三 第5-6节"))
+        assertEquals(setOf(3), entry.forTerm(20).weeks)
+        assertEquals(3, entry.dayOfWeek)
+        assertEquals(6, entry.endSlot)
     }
 }

@@ -1,6 +1,7 @@
 package com.balsam.timetable.data.importer
 
 import com.balsam.timetable.data.model.WeekPattern
+import com.balsam.timetable.data.model.WeeksCodec
 import kotlinx.serialization.json.Json
 
 object TextParsers {
@@ -28,7 +29,7 @@ object TextParsers {
 
     /** 提取文本中的数字（阿拉伯优先，其次中文数字） */
     fun numbersIn(text: String): List<Int> {
-        val arabic = Regex("\\d+").findAll(text).map { it.value.toInt() }.toList()
+        val arabic = Regex("\\d+").findAll(text).mapNotNull { it.value.toIntOrNull() }.toList()
         if (arabic.isNotEmpty()) return arabic
         val result = mutableListOf<Int>()
         Regex("[一二三四五六七八九十]{1,3}").findAll(text).forEach {
@@ -93,6 +94,7 @@ object TextParsers {
     /** CSV/TSV 解析（支持引号包裹、逗号内嵌） */
     @Suppress("DoubleMutabilityForCollection")
     fun parseCsv(text: String): List<List<String>> {
+        val delimiter = if (text.lineSequence().take(10).any { it.contains('\t') }) '\t' else ','
         val rows = mutableListOf<List<String>>()
         var row = mutableListOf<String>()
         var cell = StringBuilder()
@@ -109,7 +111,7 @@ object TextParsers {
                     } else cell.append(c)
                 }
                 c == '"' -> inQuotes = true
-                c == ',' || c == '\t' -> {
+                c == delimiter -> {
                     row.add(cell.toString()); cell = StringBuilder()
                 }
                 c == '\n' -> {
@@ -142,76 +144,90 @@ object CsvImporter {
 /** 把「行 × 列」文本网格映射为课程条目，CSV 与 Excel 共用 */
 object RowMapper {
 
-    private data class ColMap(
-        val day: Int?, val slot: Int?, val name: Int?, val teacher: Int?,
-        val location: Int?, val startWeek: Int?, val endWeek: Int?, val pattern: Int?,
-    )
+    val labels = listOf("星期", "节次", "课程", "教师", "地点", "开始周", "结束周", "单双周", "周次", "上课时间")
+    private val aliases = listOf(
+        "星期|星期几|周几|周|day|weekday|上课星期", "节次|节|节数|上课节次|节次范围|period",
+        "课程|课程名|课程名称|科目|名称|name|course|科目名称", "教师|任课教师|授课教师|老师|teacher",
+        "地点|教室|上课地点|上课教室|位置|room", "开始周|起始周|起周", "结束周|截止周|止周",
+        "单双周|单双|周类型", "周次|上课周次|周数|教学周|weeks", "时间|上课时间|时间地点|上课时间地点",
+    ).map { it.split('|') }
+    private val weekday = Regex("""(?:星期|周|礼拜)[一二三四五六日天1-7]""")
+    private val slotPart = Regex("""第?([0-9一二三四五六七八九十]+(?:[-~—至、][0-9一二三四五六七八九十]+)?)节""")
+    private val weekPart = Regex("""[0-9,，、~至—-]+周""")
 
-    fun fromRows(rows: List<List<String>>): List<ParsedEntry> {
-        if (rows.isEmpty()) return emptyList()
-        val header = rows.first().map { it.trim() }
-        val hasHeader = header.any { dayHeader(it) || slotHeader(it) || nameHeader(it) }
-        val col: ColMap
-        val dataRows: List<List<String>>
-        if (hasHeader) {
-            fun idx(pred: (String) -> Boolean) = header.indexOfFirst(pred).takeIf { it >= 0 }
-            col = ColMap(
-                day = idx(::dayHeader),
-                slot = idx(::slotHeader),
-                name = idx(::nameHeader),
-                teacher = idx(::teacherHeader),
-                location = idx(::locationHeader),
-                startWeek = idx { it.contains("开始周") || it.contains("起始周") || it == "起周" },
-                endWeek = idx { it.contains("结束周") || it.contains("截止周") || it == "止周" },
-                pattern = idx { it.contains("单双") || it.contains("周类型") },
-            )
-            dataRows = rows.drop(1)
-        } else {
-            // 无表头时按模板顺序：星期,节次,课程,教师,地点,开始周,结束周,单双周
-            col = ColMap(0, 1, 2, 3, 4, 5, 6, 7)
-            dataRows = rows
+    data class Mapping(val first: Int, val columns: List<Int>, val days: Map<Int, Int> = emptyMap())
+
+    fun detect(rows: List<List<String>>): Mapping? {
+        rows.take(40).forEachIndexed { i, row ->
+            val header = row.map { it.lowercase().replace(Regex("""\s+"""), "") }
+            val cols = aliases.map { choices -> header.indexOfFirst { it in choices } }
+            val days = header.mapIndexedNotNull { index, text ->
+                val day = weekday.find(text)?.value ?: text.takeIf { it.matches(Regex("[一二三四五六日天]|mon|tue|wed|thu|fri|sat|sun")) }
+                day?.let { TextParsers.dayOfWeek(it) }?.let { index to it }
+            }.toMap()
+            if (days.values.distinct().size >= 2) return Mapping(i + 1, cols, days)
+            if (cols[2] >= 0 && (cols[0] >= 0 || cols[1] >= 0 || cols[9] >= 0)) return Mapping(i + 1, cols)
         }
-        return dataRows.mapNotNull { mapRow(it, col) }
+        val first = rows.indexOfFirst { it.size >= 3 && TextParsers.dayOfWeek(it.first()) != null }
+        return if (first < 0) null else Mapping(first, (0..7).toList() + listOf(-1, -1))
     }
 
-    private fun cell(r: List<String>, i: Int?): String = if (i != null && i < r.size) r[i].trim() else ""
+    fun fromRows(
+        rows: List<List<String>>, totalWeeks: Int = 16, mapping: Mapping? = detect(rows), geometry: SheetGeometry? = null,
+    ): List<ParsedEntry> {
+        val layout = mapping ?: return emptyList()
+        val entries = rows.indices.drop(layout.first).flatMap { i ->
+            val row = rows[i]
+            val source = "第${i + 1}行 · " + row.joinToString("  ").take(300)
+            if (layout.days.isEmpty()) listOfNotNull(listEntry(row, layout, totalWeeks, source))
+            else gridEntries(rows, i, layout, totalWeeks, geometry)
+        }
+        return if (layout.days.isEmpty()) entries else SpreadsheetGrid.joinAdjacent(entries)
+    }
 
-    private fun mapRow(r: List<String>, col: ColMap): ParsedEntry? {
-        val name = cell(r, col.name)
-        if (name.isEmpty()) return null
-        val day = TextParsers.dayOfWeek(cell(r, col.day)) ?: return null
-        val slots = TextParsers.rangeIn(cell(r, col.slot)) ?: (1 to 1)
-        val startW = cell(r, col.startWeek).toIntOrNull()
-        val endW = cell(r, col.endWeek).toIntOrNull()
-        val weekRange = when {
-            startW != null && endW != null -> startW to endW
-            startW != null -> startW to startW
-            endW != null -> endW to endW
-            else -> TextParsers.rangeIn(cell(r, col.slot) + " " + cell(r, col.pattern)) ?: (1 to 16)
+    private fun gridEntries(
+        rows: List<List<String>>, rowIndex: Int, layout: Mapping, total: Int, geometry: SheetGeometry?,
+    ): List<ParsedEntry> {
+        val row = rows[rowIndex]
+        val slotColumn = layout.columns[1].takeIf { it >= 0 } ?: 0
+        val range = SpreadsheetGrid.slot(row, slotColumn)
+        return layout.days.flatMap { (column, day) ->
+            val text = row.getOrNull(column)?.trim().orEmpty()
+            if (text in listOf("", "-", "—", "无")) return@flatMap emptyList()
+            val endRow = geometry?.indexOfEnd(rowIndex, column)
+            val end = endRow?.let { SpreadsheetGrid.slot(rows[it], slotColumn)?.second }
+            val start = range?.first ?: 0
+            val last = end?.takeIf { range != null && it >= range.second } ?: range?.second ?: 0
+            SpreadsheetGrid.parseCell(text, day, start, last, total)
+        }
+    }
+
+    private fun listEntry(row: List<String>, layout: Mapping, total: Int, source: String): ParsedEntry? {
+        fun field(i: Int) = row.getOrNull(layout.columns[i])?.trim().orEmpty()
+        val time = field(9).replace(" ", "")
+        val day = TextParsers.dayOfWeek(field(0).ifBlank { weekday.find(time)?.value.orEmpty() }) ?: 0
+        val slot = field(1).ifBlank { slotPart.find(time)?.groupValues?.get(1).orEmpty() }
+        val range = if (':' in slot) null else TextParsers.rangeIn(slot)
+        val name = field(2)
+        if (name.isBlank() && day == 0 && range == null) return null
+        val weekText = field(8).ifBlank { weekPart.find(time)?.value.orEmpty() }
+        val pattern = TextParsers.pattern(field(7) + weekText + time)
+        val start = field(5).toIntOrNull()
+        val end = field(6).toIntOrNull()
+        val explicit = weekText.ifBlank { field(7) }.takeIf { it.any(Char::isDigit) }
+        val weeks = when {
+            start != null || end != null -> WeeksCodec.fromRange(
+                (start ?: end ?: 1).coerceIn(1, 999), (end ?: start ?: 1).coerceIn(1, 999), pattern,
+            )
+            explicit != null -> explicit.split(',', '，', '、').flatMap { part ->
+                val pair = TextParsers.rangeIn(part) ?: return@flatMap emptyList()
+                WeeksCodec.fromRange(pair.first.coerceAtMost(999), pair.second.coerceAtMost(999), pattern)
+            }.toSet()
+            else -> WeeksCodec.fromRange(1, total, pattern)
         }
         return ParsedEntry(
-            name = name,
-            teacher = cell(r, col.teacher),
-            location = cell(r, col.location),
-            dayOfWeek = day,
-            startSlot = slots.first,
-            endSlot = slots.second,
-            weeks = com.balsam.timetable.data.model.WeeksCodec.fromRange(
-                weekRange.first, weekRange.second, TextParsers.pattern(cell(r, col.pattern)),
-            ),
+            name, field(3), field(4), day, range?.first ?: 0, range?.second ?: 0, weeks,
+            original = source, implicitWeeks = start == null && end == null && explicit == null,
         )
     }
-
-    private fun dayHeader(h: String) =
-        h.contains("星期") || h == "周几" || h == "周" || h.contains("星期几") || h.equals("day", true)
-
-    private fun slotHeader(h: String) = h.contains("节次") || h == "节" || h.contains("节数")
-
-    private fun nameHeader(h: String) =
-        h.contains("课程") || h.contains("名称") || h.contains("科目") || h.equals("name", true)
-
-    private fun teacherHeader(h: String) = h.contains("教师") || h.contains("老师")
-
-    private fun locationHeader(h: String) =
-        h.contains("地点") || h.contains("教室") || h.contains("位置")
 }

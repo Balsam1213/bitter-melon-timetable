@@ -2,6 +2,7 @@ package com.balsam.timetable.widget
 
 import com.balsam.timetable.data.model.AppSettings
 import com.balsam.timetable.data.model.ColorTheme
+import com.balsam.timetable.data.model.Appearance
 import com.balsam.timetable.data.model.HolidayCalendar
 import com.balsam.timetable.data.repo.CurrentTimetable
 import java.time.LocalDateTime
@@ -21,6 +22,7 @@ internal data class WidgetViews(
     val today: WidgetData? = null,
     val week: WeekData? = null,
     val next: NextClassData? = null,
+    val appearance: Appearance = Appearance.SYSTEM,
 )
 
 internal inline fun widgetBatch(installed: Set<WidgetKind>, load: () -> WidgetSnapshot): WidgetViews {
@@ -34,5 +36,6 @@ internal inline fun widgetBatch(installed: Set<WidgetKind>, load: () -> WidgetSn
         if (WidgetKind.NEXT in installed) NextClassLogic.nextClassData(
             snapshot.now, table.semester, table.slots, table.courses, snapshot.holidays,
         ) else null,
+        appearance = snapshot.settings.appearance,
     )
 }

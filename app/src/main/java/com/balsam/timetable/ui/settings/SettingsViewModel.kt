@@ -14,6 +14,7 @@ import com.balsam.timetable.BuildConfig
 import com.balsam.timetable.Graph
 import com.balsam.timetable.data.model.AppSettings
 import com.balsam.timetable.data.model.ColorTheme
+import com.balsam.timetable.data.model.Appearance
 import com.balsam.timetable.data.model.HolidayCalendar
 import com.balsam.timetable.data.model.TextScale
 import com.balsam.timetable.data.repo.DEFAULT_HOLIDAYS
@@ -55,6 +56,11 @@ class SettingsViewModel : ViewModel() {
     fun setTextScale(v: TextScale) = viewModelScope.launch { settingsRepo.setTextScale(v) }
 
     fun setCompactGrid(v: Boolean) = viewModelScope.launch { settingsRepo.setCompactGrid(v) }
+
+    fun setAppearance(v: Appearance) = viewModelScope.launch {
+        settingsRepo.setAppearance(v)
+        Graph.refreshWidgets()
+    }
 
     fun setColorTheme(v: ColorTheme) = viewModelScope.launch {
         settingsRepo.setColorTheme(v)

@@ -1,8 +1,17 @@
 package com.balsam.timetable.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clipToBounds
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavHostController
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.balsam.timetable.data.importer.ParsedEntry
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
@@ -61,16 +71,61 @@ fun AppNavHost() {
     val currentStart = start
     if (currentStart == null) {
         // DataStore 首读只有几毫秒，首帧空白可接受（主题同样异步加载）
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {}
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {}
         return
     }
-    NavHost(navController = nav, startDestination = currentStart) {
+    val active by nav.currentBackStackEntryAsState()
+    val tabs = tabRoutes
+    val route = active?.destination?.route
+    val selected = if (active?.arguments?.getBoolean("fresh") == true || route == null) -1 else tabs.indexOf(route)
+    GlassRoot(selected, { index -> nav.openTab(index) }) {
+        // Keep the graph builder independent of selected tab. Recomposition must not replace the graph.
+        TimetableDestinations(nav, currentStart)
+    }
+}
+
+private val tabRoutes = listOf(Routes.HOME, Routes.SEMESTERS, Routes.IMPORT, Routes.SETTINGS)
+
+private fun NavBackStackEntry.tabIndex(): Int =
+    if (arguments?.getBoolean("fresh") == true) -1 else tabRoutes.indexOf(destination.route)
+
+internal fun tabSlideDirection(from: Int, to: Int): Int =
+    if (from < 0 || to < 0 || from == to) 0 else if (to > from) 1 else -1
+
+private fun NavHostController.openTab(index: Int) {
+    val target = tabRoutes[index]
+    val entry = currentBackStackEntry
+    if (entry?.destination?.route == target && entry.arguments?.getBoolean("fresh") != true) return
+    if (target == Routes.HOME && popBackStack(Routes.HOME, inclusive = false, saveState = true)) return
+    navigate(if (target == Routes.IMPORT) "import?fresh=false" else target) {
+        popUpTo(Routes.HOME) { saveState = true }
+        launchSingleTop = true
+        // HOME anchors saved tab stacks; restoring its state can reopen the tab we just left.
+        restoreState = target != Routes.HOME
+    }
+}
+
+@Composable
+private fun TimetableDestinations(nav: NavHostController, currentStart: String) {
+    val entering = with(LocalDensity.current) { 30.dp.roundToPx() }
+    val leaving = with(LocalDensity.current) { 26.dp.roundToPx() }
+    NavHost(navController = nav, startDestination = currentStart,
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).clipToBounds(),
+        enterTransition = {
+            val dir = tabSlideDirection(initialState.tabIndex(), targetState.tabIndex())
+            pageEnter(dir, entering, TAB_TRANSITION_MS)
+        },
+        exitTransition = {
+            val dir = tabSlideDirection(initialState.tabIndex(), targetState.tabIndex())
+            pageExit(dir, leaving, TAB_TRANSITION_MS)
+        },
+    ) {
         composable(Routes.HOME) {
             TimetableScreen(
-                onOpenImport = { nav.navigate(Routes.IMPORT) },
+                onOpenImport = { nav.openTab(2) },
                 onOpenSlots = { nav.navigate(Routes.SLOTS) },
-                onOpenSemesters = { nav.navigate(Routes.SEMESTERS) },
-                onOpenSettings = { nav.navigate(Routes.SETTINGS) },
+                onOpenSemesters = { nav.openTab(1) },
+                onOpenSettings = { nav.openTab(3) },
                 onOpenCourseList = { nav.navigate(Routes.COURSES) },
             )
         }
@@ -112,7 +167,7 @@ fun AppNavHost() {
         composable(Routes.SETTINGS) {
             SettingsScreen(
                 onBack = { nav.popBackStack() },
-                onOpenImport = { nav.navigate(Routes.IMPORT) },
+                onOpenImport = { nav.openTab(2) },
                 onOpenHolidays = { nav.navigate(Routes.HOLIDAYS) },
                 onOpenRestore = { nav.navigate(Routes.RESTORE) },
             )
@@ -129,10 +184,9 @@ fun AppNavHost() {
             com.balsam.timetable.ui.webimport.WebImportScreen(
                 onBack = { nav.popBackStack() },
                 onParsed = { entries ->
-                    // 解析结果经导航 SavedStateHandle 一次性传递（v1.6 起，替代 WebImportBus 全局变量）
-                    nav.navigate(Routes.IMPORT.replace("import?fresh={fresh}", "import?fresh=false")) {
-                        popUpTo(Routes.HOME)
-                    }
+                    val fromImport = nav.previousBackStackEntry?.destination?.route == Routes.IMPORT
+                    nav.popBackStack()
+                    if (!fromImport) nav.navigate("import?fresh=true")
                     nav.currentBackStackEntry?.savedStateHandle?.set("import_handoff", entries)
                 },
             )
@@ -144,12 +198,15 @@ fun AppNavHost() {
                 defaultValue = false
             }),
         ) { entry ->
+            val handoff by entry.savedStateHandle
+                .getStateFlow<List<ParsedEntry>?>("import_handoff", null).collectAsStateWithLifecycle()
             ImportScreen(
                 freshSemester = entry.arguments?.getBoolean("fresh") ?: false,
                 onBack = { nav.popBackStack() },
                 onManualAdd = { nav.navigate(Routes.course()) },
                 onOpenWebImport = { nav.navigate(Routes.WEB_IMPORT) },
-                handoff = entry.savedStateHandle.remove<List<com.balsam.timetable.data.importer.ParsedEntry>>("import_handoff"),
+                handoff = handoff,
+                consumeHandoff = { entry.savedStateHandle["import_handoff"] = null },
             )
         }
     }

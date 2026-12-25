@@ -1,5 +1,9 @@
 package com.balsam.timetable.ui.settings
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.TopAppBarDefaults
+import com.balsam.timetable.ui.scrollPageSafeArea
+import com.balsam.timetable.ui.ScrollGlassTopBar
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -17,7 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
+import com.balsam.timetable.ui.fadingScroll
+import com.balsam.timetable.ui.LocalDockSpace
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Card
@@ -48,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.balsam.timetable.data.model.ColorTheme
+import com.balsam.timetable.data.model.Appearance
 import com.balsam.timetable.data.model.TextScale
 import com.balsam.timetable.ui.components.UpdateFoundDialog
 import com.balsam.timetable.ui.theme.primarySwatchOf
@@ -92,21 +98,29 @@ fun SettingsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("设置") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-            )
+            ScrollGlassTopBar {
+                TopAppBar(
+                    title = { Text("设置") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+            }
         },
     ) { padding ->
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .scrollPageSafeArea(padding)
+                .fadingScroll(rememberScrollState())
+                .padding(top = padding.calculateTopPadding())
+                .padding(bottom = LocalDockSpace.current)
                 .padding(horizontal = 16.dp),
         ) {
             SectionCard("课前提醒") {
@@ -210,7 +224,9 @@ fun SettingsScreen(
                     )
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("应用主题", fontWeight = FontWeight.SemiBold)
+                AppearancePicker(settings?.appearance, vm::setAppearance)
+                Spacer(Modifier.height(10.dp))
+                Text("强调配色", fontWeight = FontWeight.SemiBold)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -234,7 +250,7 @@ fun SettingsScreen(
             }
 
             SectionCard("数据") {
-                TextButton(onClick = onOpenImport) { Text("导入课表（Excel / CSV / JSON / 图片识别）") }
+                TextButton(onClick = onOpenImport) { Text("导入课表（表格、备份、图片、PDF）") }
                 TextButton(onClick = onOpenRestore) { Text("从备份恢复（自动备份 / JSON 文件）") }
                 TextButton(onClick = { exportLauncher.launch("课程表备份.json") }) {
                     Text("导出当前学期为 JSON")
@@ -345,6 +361,18 @@ fun SettingsScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppearancePicker(selected: Appearance?, onSelect: (Appearance) -> Unit) {
+    Text("外观模式", fontWeight = FontWeight.SemiBold)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Appearance.entries.forEach { mode ->
+            FilterChip(selected = (selected ?: Appearance.SYSTEM) == mode,
+                onClick = { onSelect(mode) }, label = { Text(mode.label) })
         }
     }
 }

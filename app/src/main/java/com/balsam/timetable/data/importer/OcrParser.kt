@@ -13,11 +13,11 @@ import kotlin.math.abs
  *
  * 适配两类主流课表：
  * 1. 教务系统表格——每节课重复课程全文，格式如
- *    「B1498 通用学术英语 (付华权)」+「地点：X1525」，连堂靠相邻同名合并；
+ *    「A1001 示例课程 (示例教师)」+「地点：B201」，连堂靠相邻同名合并；
  * 2. 课表 App 截图——卡片内「课名 / 编号地点 / 教师名」三行，连堂靠跨行聚类。
  *
  * 结构化规则（按优先级）：
- * - 地点：优先「地点：」前缀行 → 场所关键字行（+紧随编号）→ 纯编号行（X1525 / 馆外213）；
+ * - 地点：优先「地点：」前缀行 → 场所关键字行（+紧随编号）→ 纯编号行（B201 / 实验楼301）；
  * - 教师：名称内最后一个人名样式括号 → 地点区域之外的独立汉字短行；
  * - 名称：地点之前的所有行拼接（长课名不拆分），剥离课程代码前缀（B1498）；
  * - 噪声：表头以上全部丢弃；日期（9/10、2026-09-07、9月10日）、周次、时间、
@@ -32,13 +32,12 @@ object OcrParser {
     private val pureNumber = Regex("^\\d{1,2}$")
     private val timeText = Regex("^\\d{1,2}[:：]\\d{2}([-–~—]\\d{1,2}[:：]\\d{2})?$")
     private val dateText = Regex("^(\\d{1,2}/\\d{1,2}|\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}月\\d{1,2}日?)$")
-    private val weekLabel = Regex("^第?\\d{1,2}周(（?(今天|本周)）?)?$")
     private val noiseText = Regex(
         "^(上午|下午|中午|晚上|午休|晚休|休息|节|非本周|第?[一二三四五六七八九十]+节|\\d{1,2}[-–~]\\d{1,2}节?)$"
     )
     internal val locationKeyword = Regex("(楼|室|馆|场|区|栋|层|机房|教室)", RegexOption.IGNORE_CASE)
     private val pureCodeText = Regex("^[0-9A-Za-z-]{2,8}$")
-    private val weekRange = Regex("(\\d{1,2})\\s*[-~—–至]\\s*(\\d{1,2})\\s*周")
+    private val weekRange = Regex("""第?(\d{1,2})(?:\s*[-~—–至]\s*(\d{1,2}))?\s*周(?![一二三四五六日天])""")
     private val courseCodePrefix = Regex("^[A-Za-z]{1,3}\\d{3,6}\\s*")
     private val bracketText = Regex("[(（]([^()（）]+)[)）]")
     private val teacherName = Regex("^[\\u4e00-\\u9fa5·]{2,4}$")
@@ -53,32 +52,78 @@ object OcrParser {
     /** 带非空坐标框的行：解析入口统一收口，下游不再判空（对应 ML Kit 的 boundingBox 可空） */
     private data class BLine(val text: String, val box: Rect, val elements: List<Text.Element>)
 
-    fun parse(text: Text): List<ParsedEntry> {
-        val allLines = text.textBlocks
-            .flatMap { it.lines }
-            .mapNotNull { l -> l.boundingBox?.let { BLine(l.text, it, l.elements) } }
-            .filter { it.text.isNotBlank() }
+    fun parse(text: Text): List<ParsedEntry> = parseTiles(listOf(0 to text))
 
-        // 两种版式自动分流：
-        // A. 网格课表——存在「周一~周日」表头行；
-        // B. 课程列表——每行一门课，含「1-17周 星期二 9-10节」式的时间地点文本
-        val strictHeaders = allLines.filter {
-            val t = it.text.replace(" ", "")
-            t.length <= 16 && dayPrefixRegex.containsMatchIn(t)
-        }
-        val listHits = allLines.count { listTimeRegex.containsMatchIn(it.text) }
-        if (strictHeaders.size >= 2) return parseGrid(allLines)
-        if (listHits >= 2) return parseListTable(allLines)
-        // 都不明确时先按网格试，失败再按列表试
-        return try {
-            parseGrid(allLines)
-        } catch (ge: OcrParseException) {
-            try {
-                parseListTable(allLines)
-            } catch (_: OcrParseException) {
-                throw ge
+    fun parseTiles(tiles: List<Pair<Int, Text>>): List<ParsedEntry> {
+        val lines = mutableListOf<BLine>()
+        for ((top, text) in tiles) {
+            val overlap = lines.filter { it.box.bottom >= top }
+            for (line in text.textBlocks.flatMap { it.lines }) {
+                val box = Rect(line.boundingBox ?: continue).apply { offset(0, top) }
+                if (overlap.none { Rect.intersects(it.box, box) && it.text == line.text }) {
+                    lines.add(BLine(line.text, box, line.elements))
+                }
             }
         }
+        return parseLines(lines)
+    }
+
+    private fun parseLines(lines: List<BLine>): List<ParsedEntry> {
+        val allLines = lines.filter { it.text.isNotBlank() }
+        if (allLines.isEmpty()) throw OcrParseException("图片中没有可读文字，请换一张清晰截图")
+        val list = allLines.any { listTimeRegex.containsMatchIn(it.text) }
+        val parsed = try {
+            if (list) parseListTable(allLines) else parseGrid(allLines)
+        } catch (_: OcrParseException) {
+            emptyList()
+        }
+        if (parsed.isNotEmpty()) return parsed
+        val rows = allLines.sortedBy { it.box.centerY() }
+        val groups = mutableListOf<MutableList<BLine>>()
+        for (line in rows) {
+            val first = groups.lastOrNull()?.firstOrNull()
+            if (first == null || line.box.centerY() - first.box.centerY() > first.box.height() * .65) {
+                groups.add(mutableListOf())
+            }
+            groups.last().add(line)
+        }
+        val ordered = groups.map { group -> group.sortedBy { it.box.left } }
+        val grid = ordered.map { row -> row.map { it.text.replace(" ", "") } }
+        val layout = RowMapper.detect(grid)
+        if (layout != null && layout.first > 0 && layout.days.isEmpty() && layout.columns[2] >= 0) {
+            val header = ordered[layout.first - 1]
+            if (header.any { it.text.contains("课程") || it.text.contains("科目") }) {
+                val aligned = ordered.map { row ->
+                    val columns = row.groupBy { line ->
+                        header.indices.minBy { abs(header[it].box.centerX() - line.box.centerX()) }
+                    }
+                    header.indices.map { index -> columns[index].orEmpty().joinToString("") { it.text } }
+                }
+                val entries = RowMapper.fromRows(aligned, mapping = layout)
+                if (entries.isNotEmpty()) return entries
+            }
+        }
+        return ordered.mapNotNull { group ->
+            candidate(group.joinToString(" ") { it.text })
+        }.ifEmpty { throw OcrParseException("读到了文字，但未找到课程。请保留课名、星期和节次后重试") }
+    }
+
+    internal fun candidate(raw: String): ParsedEntry? {
+        val normalized = raw.replace(Regex("""\s*([-~至–])\s*"""), "$1")
+        val weekday = Regex("""(?:星期|周|礼拜)\s*[一二三四五六日天1-7]""").find(normalized)
+        val slot = Regex("""第?\s*[一二三四五六七八九十\d]{1,2}(?:[-~至–、][一二三四五六七八九十\d]{1,2})?\s*节""").find(normalized)
+        val week = weekRange.find(normalized)
+        val start = listOfNotNull(weekday, slot, week).minOfOrNull { it.range.first } ?: normalized.length
+        val name = normalized.take(start).trim().trimStart { it.isDigit() || it.isWhitespace() }
+        if (name.length < 2 || name.contains("课程名称") || noiseText.matches(name) || timeText.matches(name)) return null
+        val day = weekday?.value?.let(TextParsers::dayOfWeek)
+        val slots = slot?.value?.let(TextParsers::rangeIn)
+        val range = week?.value?.let(TextParsers::rangeIn)
+        return ParsedEntry(
+            name, dayOfWeek = day ?: 0, startSlot = slots?.first ?: 0, endSlot = slots?.second ?: 0,
+            weeks = WeeksCodec.fromRange(range?.first ?: 1, range?.second ?: 16, TextParsers.pattern(raw)),
+            include = day != null && slots != null, original = raw, implicitWeeks = range == null,
+        )
     }
 
     /**
@@ -96,7 +141,7 @@ object OcrParser {
                     (l.text.trim().toIntOrNull() ?: 0) in 1..40
             }
             .sortedBy { it.box.centerY() }
-        if (anchors.size < 2) {
+        if (anchors.isEmpty()) {
             throw OcrParseException("未能识别出课程列表的行序号，请确保截图包含完整表格")
         }
 
@@ -137,7 +182,10 @@ object OcrParser {
             }
 
             val blockLines = rowLines.filter { listTimeRegex.containsMatchIn(it.text) }
-            if (blockLines.isEmpty()) continue
+            if (blockLines.isEmpty()) {
+                candidate(rowLines.sortedBy { it.box.left }.joinToString(" ") { it.text })?.let(entries::add)
+                continue
+            }
             // 时间地点列：以时间块行的左缘为界，右侧的行都属于该列
             val timeLeft = blockLines.minOf { it.box.left } - columnMargin
             val timeText = rowLines
@@ -156,7 +204,10 @@ object OcrParser {
                 .joinToString(" ") { it.text.trim() }
             extractListNameTeacher(leftText, nameParts, teacherParts)
             val name = nameParts.joinToString("")
-            if (name.isEmpty()) continue
+            if (name.isEmpty()) {
+                candidate(rowLines.sortedBy { it.box.left }.joinToString(" ") { it.text })?.let(entries::add)
+                continue
+            }
             val teacher = teacherParts.filter { it != name }.distinct().take(3).joinToString("、")
 
             listTimeRegex.findAll(timeText).toList().forEachIndexed { idx, m ->
@@ -167,7 +218,7 @@ object OcrParser {
                     .replace(Regex("[\\s\\n]"), "")
                 val location = when {
                     seg.isEmpty() -> ""
-                    locationKeyword.containsMatchIn(seg) -> locationKeyword.find(seg)?.value.orEmpty()
+                    locationKeyword.containsMatchIn(seg) -> seg
                     seg.length in 2..20 -> seg
                     else -> ""
                 }
@@ -182,6 +233,7 @@ object OcrParser {
                         name = name,
                         teacher = teacher,
                         location = location,
+                        original = "$leftText $timeText",
                         dayOfWeek = day,
                         startSlot = startSlot,
                         endSlot = endSlot,
@@ -201,9 +253,18 @@ object OcrParser {
 
         // 0. 定位「周一~周日」表头（允许同格带日期，如「星期一 2026-09-07」「周一 9/7」），
         //    表头以上的一切（状态栏、标题、日期）全部丢弃
-        val weekdayAny = Regex("[星期周][一二三四五六日天]")
+        val weekdayAny = Regex("(?:星期|周)[一二三四五六日天]")
         var headerLines = allLines.filter {
             dayPrefixRegex.containsMatchIn(it.text.replace(" ", "").trim())
+        }
+        // OCR 有时把一整排星期合成一行，按每个词在行中的相对位置还原列中心。
+        val combined = allLines.firstOrNull { weekdayAny.findAll(it.text).count() >= 3 }
+        if (combined != null) {
+            val box = combined.box
+            headerLines = weekdayAny.findAll(combined.text).map { token ->
+                val x = box.left + box.width() * (token.range.first + token.range.last + 1) / (2 * combined.text.length)
+                BLine(token.value, Rect(x - 1, box.top, x + 1, box.bottom), emptyList())
+            }.toList()
         }
         if (headerLines.size < 2) {
             // 回退：短行中包含星期X 也接受（如「9月10日 星期四」合并行）；
@@ -249,9 +310,10 @@ object OcrParser {
 
         // 2. 节次序号 → 行 y 坐标（序号 + 等差内插，抗个别序号漏识别）
         val slotMarkers = lines
-            .filter { l ->
-                val b = l.box
-                b.centerX() < minX - 20 && pureNumber.matches(l.text.trim())
+            .filter { it.box.centerX() < minX - 20 }
+            .mapNotNull { line ->
+                val number = line.text.trim().removePrefix("第").removeSuffix("节")
+                TextParsers.cnToInt(number)?.takeIf { it in 1..40 }?.let { line.copy(text = it.toString()) }
             }
             .sortedBy { it.box.top }
         if (slotMarkers.size < 2) {
@@ -289,9 +351,9 @@ object OcrParser {
             val b = line.box
             if (dayPrefixRegex.containsMatchIn(t0)) return@forEach
             if (noiseText.matches(t0) || timeText.matches(t0)) return@forEach
-            if (dateText.matches(t0) || weekLabel.matches(t0)) return@forEach
+            if (dateText.matches(t0)) return@forEach
             if (t0.startsWith("+") || t0.startsWith("＋")) return@forEach
-            if (b.centerX() < minX - 20 && pureNumber.matches(t0)) return@forEach
+            if (b.centerX() < minX - columnGap * .55 || slotMarkers.any { it.box == b }) return@forEach
 
             val day = columns.minByOrNull { abs(it.second - b.centerX()) }?.let { (d, x) ->
                 if (abs(x - b.centerX()) <= columnGap * 0.75) d else null
@@ -300,7 +362,7 @@ object OcrParser {
             val nearest = (1..maxSlot).minByOrNull { abs(rowY[it] - b.centerY()) }
             val row = nearest ?: return@forEach
 
-            // 剥离与课程代码粘连的前缀；纯编号地点行（X1525）不能剥
+            // 剥离与课程代码粘连的前缀；纯编号地点行（B201）不能剥
             val cleaned = if (t0.any { it.code in 0x4E00..0x9FFF }) {
                 t0.replace(courseCodePrefix, "")
             } else {
@@ -432,7 +494,11 @@ object OcrParser {
 
     @Suppress("CyclomaticComplexMethod")
     internal fun parseCellText(text: String, day: Int, startSlot: Int, endSlot: Int): ParsedEntry? {
-        val lines = text.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+        val content = text.replace(weekRange, "").split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+        val teacherLine = content.drop(1).firstOrNull {
+            it.endsWith("老师") || it.startsWith("教师：") || it.startsWith("教师:")
+        }
+        val lines = content.filterNot { it == teacherLine }
         if (lines.isEmpty()) return null
         val pattern = when {
             text.contains("单周") -> WeekPattern.ODD
@@ -443,7 +509,7 @@ object OcrParser {
         var endWeek = 16
         weekRange.find(text)?.let { m ->
             m.groupValues[1].toIntOrNull()?.let { startWeek = it }
-            m.groupValues[2].toIntOrNull()?.let { endWeek = it }
+            endWeek = m.groupValues[2].toIntOrNull() ?: startWeek
         }
 
         // 地点：①「地点：」前缀行 ② 场所关键字行 + 紧随编号 ③ 纯编号行
@@ -478,13 +544,13 @@ object OcrParser {
         // 名称：地点区域之前的所有行拼接——长课名不拆分
         val nameBlockEnd = if (nameEnd > 0) nameEnd else lines.size
         var name = lines.take(nameBlockEnd)
-            .filter { !weekRange.containsMatchIn(it) }
+
             .joinToString("") { it.replace("单周", "").replace("双周", "") }
             .replace(courseCodePrefix, "")
             .trim()
 
         // 教师：名称内最后一个人名样式括号，否则地点区域之外的独立汉字短行
-        var teacher = ""
+        var teacher = teacherLine.orEmpty().removePrefix("教师：").removePrefix("教师:")
         val brackets = bracketText.findAll(name).toList()
         if (brackets.isNotEmpty() && teacherName.matches(brackets.last().groupValues[1])) {
             teacher = brackets.last().groupValues[1]
@@ -506,6 +572,8 @@ object OcrParser {
             startSlot = startSlot,
             endSlot = maxOf(startSlot, endSlot),
             weeks = WeeksCodec.fromRange(startWeek, maxOf(startWeek, endWeek), pattern),
+            implicitWeeks = !weekRange.containsMatchIn(text),
+            original = text,
         )
     }
 
@@ -527,7 +595,10 @@ object OcrParser {
                 it.dayOfWeek == e.dayOfWeek &&
                     similarNames(it.name, e.name) &&
                     e.startSlot <= it.endSlot + 1 &&
-                    it.weeks == e.weeks
+                    it.weeks == e.weeks && it.implicitWeeks == e.implicitWeeks &&
+                    it.startSlot > 0 && e.startSlot > 0 &&
+                    (it.location.isBlank() || e.location.isBlank() || it.location == e.location) &&
+                    (it.teacher.isBlank() || e.teacher.isBlank() || it.teacher == e.teacher)
             }
             if (prev != null) {
                 result[result.indexOf(prev)] = prev.copy(

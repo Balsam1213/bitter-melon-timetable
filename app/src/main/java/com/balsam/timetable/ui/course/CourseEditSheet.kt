@@ -20,7 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import com.balsam.timetable.ui.GlassSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,7 +62,7 @@ fun CourseEditSheet(
         vm.load(courseId, prefill)
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    GlassSheet(onDismissRequest = onDismiss) {
         when {
             state.loading ->
                 Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {

@@ -1,6 +1,10 @@
 package com.balsam.timetable.ui.semester
 
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.TopAppBarDefaults
+import com.balsam.timetable.ui.scrollPageSafeArea
+import com.balsam.timetable.ui.ScrollGlassTopBar
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,17 +24,31 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.zIndex
+import com.balsam.timetable.ui.LocalDockSpace
+import com.balsam.timetable.ui.GlassFab
+import com.balsam.timetable.ui.GlassMenu
+import com.balsam.timetable.ui.glassSurface
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,9 +60,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import com.balsam.timetable.ui.fadingEdges
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,8 +86,13 @@ fun SemesterScreen(
     onOpenImport: () -> Unit = {},
 ) {
     val vm: SemesterViewModel = viewModel()
-    val semesters by vm.semesters.collectAsStateWithLifecycle()
-    val loaded by vm.firstLoaded.collectAsStateWithLifecycle()
+    val listing by vm.listing.collectAsStateWithLifecycle()
+    val semesters = listing?.items.orEmpty()
+    val loaded = listing != null
+    val sortEditor = remember { SemesterSortEditor() }
+    val customEditing = sortEditor.draft != null
+    val displaySemesters = sortEditor.draft?.ordered(semesters) ?: semesters
+    BackHandler(enabled = customEditing) { sortEditor.cancel() }
 
     var creating by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Semester?>(null) }
@@ -75,17 +100,28 @@ fun SemesterScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("学期管理") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-            )
+            ScrollGlassTopBar {
+                TopAppBar(
+                    title = { Text(if (customEditing) "学期排序" else "学期管理") },
+                    actions = {
+                        SemesterSortActions(listing, sortEditor, vm)
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = { if (customEditing) sortEditor.cancel() else onBack() },
+                            enabled = !sortEditor.saving) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+            }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            if (!customEditing) GlassFab(
+                modifier = Modifier.padding(bottom = LocalDockSpace.current),
                 onClick = { creating = true },
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 text = { Text("新建学期") },
@@ -99,22 +135,23 @@ fun SemesterScreen(
             semesters.isEmpty() -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Text("还没有学期，点击右下角新建", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            else -> LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
-                items(semesters, key = { it.id }) { sem ->
-                    SemesterCard(
-                        onOpen = { vm.setCurrent(sem.id); onBack() },
-                        sem = sem,
-                        onEdit = { editing = sem },
-                        onSetCurrent = { vm.setCurrent(sem.id) },
-                        onArchive = { vm.setArchived(sem.id, !sem.isArchived) },
-                        onDelete = { deleting = sem },
-                    )
-                }
-                item { Spacer(Modifier.height(88.dp)) }
-            }
+            else -> SemesterList(
+                displaySemesters, sortEditor, vm, onBack,
+                onEdit = { editing = it }, onDelete = { deleting = it },
+                modifier = Modifier.fillMaxSize().scrollPageSafeArea(padding).padding(horizontal = 16.dp),
+                topPadding = PaddingValues(top = padding.calculateTopPadding()),
+            )
         }
     }
 
+    if (sortEditor.error) {
+        AlertDialog(
+            onDismissRequest = sortEditor::dismissError,
+            title = { Text("暂时无法保存排序") },
+            text = { Text("你的调整仍在编辑中，请稍后重试。") },
+            confirmButton = { TextButton(onClick = sortEditor::dismissError) { Text("知道了") } },
+        )
+    }
     if (creating) {
         SemesterEditDialog(
             title = "新建学期",
@@ -124,11 +161,9 @@ fun SemesterScreen(
             semesters = semesters,
             onDismiss = { creating = false },
             onConfirm = { name, start, weeks, copyFrom, importAfter ->
-                vm.create(name, start, weeks, copyFrom)
-                creating = false
-                if (importAfter) {
-                    onBack()
-                    onOpenImport()
+                vm.create(name, start, weeks, copyFrom) {
+                    creating = false
+                    if (importAfter) onOpenImport()
                 }
             },
         )
@@ -162,9 +197,96 @@ fun SemesterScreen(
     }
 }
 
+/** Local editor state. Only explicit confirmation writes the chosen order. */
+private class SemesterSortEditor {
+    var draft by mutableStateOf<SemesterOrderDraft?>(null)
+        private set
+    var saving by mutableStateOf(false)
+        private set
+    var error by mutableStateOf(false)
+        private set
+    private var beforeDrag: SemesterOrderDraft? = null
+
+    fun begin(listing: SemesterViewModel.Listing) {
+        draft = SemesterOrderDraft.begin(listing.items, listing.order)
+    }
+
+    fun cancel() {
+        if (!saving) {
+            draft = null
+            beforeDrag = null
+        }
+    }
+
+    fun move(rows: List<Semester>, id: Long, direction: Int): Boolean {
+        if (saving) return false
+        val moved = draft?.move(rows, id, direction) ?: return false
+        draft = moved
+        return true
+    }
+
+    fun startDrag() { beforeDrag = draft }
+    fun finishDrag() { beforeDrag = null }
+    fun rollbackDrag() {
+        beforeDrag?.let { draft = it }
+        beforeDrag = null
+    }
+
+    fun confirm(vm: SemesterViewModel) {
+        val current = draft ?: return
+        if (saving) return
+        saving = true
+        vm.confirmOrder(current) { success ->
+            saving = false
+            if (success) cancel() else error = true
+        }
+    }
+
+    fun dismissError() { error = false }
+}
+
+@Composable
+private fun SemesterSortActions(
+    listing: SemesterViewModel.Listing?,
+    editor: SemesterSortEditor,
+    vm: SemesterViewModel,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    if (editor.draft != null) {
+        TextButton(onClick = editor::cancel, enabled = !editor.saving,
+            modifier = Modifier.testTag("semester-sort-cancel")) { Text("取消") }
+        TextButton(onClick = { editor.confirm(vm) }, enabled = !editor.saving,
+            modifier = Modifier.testTag("semester-sort-confirm")) { Text("确认") }
+    } else {
+        if (listing?.mode == "自定义") {
+            TextButton(onClick = { editor.begin(listing) }, modifier = Modifier.testTag("semester-sort-edit")) {
+                Text("排序")
+            }
+        }
+        Box {
+            TextButton(onClick = { menuOpen = true }, enabled = listing != null,
+                modifier = Modifier.testTag("semester-sort-menu")) { Text("排序方式") }
+            GlassMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                listOf("最近创建", "开学日期从新到旧", "开学日期从旧到新", "自定义").forEach { mode ->
+                    DropdownMenuItem(
+                        text = { Text(if (mode == listing?.mode) "✓ $mode" else mode) },
+                        modifier = Modifier.testTag("semester-sort-mode-$mode"),
+                        onClick = {
+                            menuOpen = false
+                            if (mode == "自定义") listing?.let(editor::begin) else vm.sort(mode)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun SemesterCard(
     sem: Semester,
+    customEditing: Boolean,
+    handle: @Composable () -> Unit,
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onSetCurrent: () -> Unit,
@@ -172,40 +294,34 @@ private fun SemesterCard(
     onDelete: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val shape = MaterialTheme.shapes.medium
+    val colors = MaterialTheme.colorScheme
     Card(
-        Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable { onOpen() },
+        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
+            .glassSurface(shape = shape, tint = colors.surfaceContainerHigh, emphasized = sem.isCurrent)
+            .then(if (customEditing) Modifier else Modifier.clickable { onOpen() }),
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            handle()
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        sem.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    if (sem.isCurrent) {
-                        Spacer(Modifier.width(8.dp))
-                        AssistChip(onClick = {}, label = { Text("当前") })
-                    }
-                    if (sem.isArchived) {
-                        Spacer(Modifier.width(6.dp))
-                        AssistChip(onClick = {}, label = { Text("已归档") })
-                    }
-                }
+                Text(sem.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (sem.isCurrent) Text("当前学期", color = MaterialTheme.colorScheme.primary)
                 Text(
                     "第1周周一：${sem.startDate} · 共${sem.totalWeeks}周",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Box {
+            if (!customEditing) Box {
                 IconButton(onClick = { menuOpen = true }) {
                     Icon(Icons.Default.MoreVert, contentDescription = "更多操作")
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                GlassMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
                         text = { Text("编辑") },
                         onClick = { menuOpen = false; onEdit() },
@@ -293,7 +409,7 @@ private fun SemesterEditDialog(
                             OutlinedButton(onClick = { copyMenuOpen = true }) {
                                 Text(copyFrom?.name ?: semesters.first().name)
                             }
-                            DropdownMenu(expanded = copyMenuOpen, onDismissRequest = { copyMenuOpen = false }) {
+                            GlassMenu(expanded = copyMenuOpen, onDismissRequest = { copyMenuOpen = false }) {
                                 semesters.forEach { s ->
                                     DropdownMenuItem(
                                         text = { Text(s.name) },
@@ -312,7 +428,7 @@ private fun SemesterEditDialog(
                     }
                     if (importAfter) {
                         Text(
-                            "确定后将打开文件选择器，课程会导入到这个新学期",
+                            "确定后将打开导入页，课程会导入到这个新学期",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -326,7 +442,7 @@ private fun SemesterEditDialog(
                 onClick = {
                     onConfirm(
                         name, startDate, totalWeeks.toIntOrNull() ?: 20,
-                        if (copySlots) copyFrom?.id else null,
+                        if (copySlots) copyFrom?.id ?: semesters.firstOrNull()?.id else null,
                         importAfter,
                     )
                 },
@@ -358,3 +474,99 @@ private fun SemesterEditDialog(
     }
 }
 
+
+@Composable
+private fun SemesterList(
+    rows: List<Semester>,
+    editor: SemesterSortEditor,
+    vm: SemesterViewModel,
+    onBack: () -> Unit,
+    onEdit: (Semester) -> Unit,
+    onDelete: (Semester) -> Unit,
+    modifier: Modifier,
+    topPadding: PaddingValues,
+) {
+    val custom = editor.draft != null
+    val latestRows by rememberUpdatedState(rows)
+    var moving by remember { mutableStateOf<Long?>(null) }
+    var offset by remember { mutableStateOf(0f) }
+    val state = rememberLazyListState()
+    LazyColumn(modifier.fadingEdges(state), state, contentPadding = topPadding) {
+        if (custom) item(key = "sort-instructions") {
+            Text(
+                "拖动左侧图标调整同组内顺序，确认后保存。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+            )
+        }
+        listOf(false, true).forEach { archived ->
+            item(key = "semester-group-$archived") {
+                Text(if (archived) "已归档" else "进行中", Modifier.padding(vertical = 10.dp))
+            }
+            items(rows.filter { it.isArchived == archived }, key = { it.id }) { sem ->
+                val active = moving == sem.id
+                Box(if (active) Modifier.zIndex(1f).graphicsLayer { translationY = offset } else Modifier.animateItem()) {
+                    SemesterCard(
+                        sem = sem,
+                        customEditing = custom,
+                        onOpen = { vm.setCurrent(sem.id); onBack() },
+                        onEdit = { onEdit(sem) },
+                        onSetCurrent = { vm.setCurrent(sem.id) },
+                        onArchive = { vm.setArchived(sem.id, !sem.isArchived) },
+                        onDelete = { onDelete(sem) },
+                        handle = {
+                            if (custom) Box(
+                                Modifier.size(48.dp)
+                                    .testTag("semester-sort-handle-${sem.id}")
+                                    .semantics {
+                                        contentDescription = "拖动排序：${sem.name}"
+                                        customActions = listOf(
+                                            CustomAccessibilityAction("上移") { editor.move(latestRows, sem.id, -1) },
+                                            CustomAccessibilityAction("下移") { editor.move(latestRows, sem.id, 1) },
+                                        )
+                                    }.pointerInput(sem.id) {
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                editor.startDrag()
+                                                moving = sem.id
+                                                offset = 0f
+                                            },
+                                            onDragEnd = {
+                                                moving = null
+                                                offset = 0f
+                                                editor.finishDrag()
+                                            },
+                                            onDragCancel = {
+                                                moving = null
+                                                offset = 0f
+                                                editor.rollbackDrag()
+                                            },
+                                        ) { change, delta ->
+                                            change.consume()
+                                            offset += delta.y
+                                            val direction = if (offset > 0) 1 else -1
+                                            val next = latestRows.getOrNull(
+                                                latestRows.indexOfFirst { it.id == sem.id } + direction,
+                                            )
+                                            val height = state.layoutInfo.visibleItemsInfo
+                                                .firstOrNull { it.key == next?.id }?.size
+                                            if (height != null && kotlin.math.abs(offset) > height / 2 &&
+                                                editor.move(latestRows, sem.id, direction)
+                                            ) {
+                                                offset -= direction * height
+                                            } else if (next?.isArchived != sem.isArchived) offset = 0f
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("☰", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        item { Spacer(Modifier.height(88.dp + LocalDockSpace.current)) }
+    }
+}

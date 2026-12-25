@@ -21,7 +21,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.balsam.timetable.BuildConfig
 import com.balsam.timetable.Graph
 import com.balsam.timetable.data.model.AppSettings
-import com.balsam.timetable.data.model.ColorTheme
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.SideEffect
+import androidx.core.view.WindowCompat
 import com.balsam.timetable.data.update.UpdateChecker
 import com.balsam.timetable.data.update.UpdateFound
 import com.balsam.timetable.ui.components.UpdateFoundDialog
@@ -40,11 +42,28 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        var firstThemeReady = false
+        val view = window.decorView
+        view.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!firstThemeReady) return false
+                view.viewTreeObserver.removeOnPreDrawListener(this)
+                return true
+            }
+        })
         setContent {
             val vm: MainViewModel = viewModel()
             val settings by vm.settings.collectAsStateWithLifecycle()
-            // 首帧用默认主题，DataStore 加载后切换（应用内一次闪变可接受）
-            TimetableTheme(colorTheme = settings?.colorTheme ?: ColorTheme.PURPLE) {
+            val ready = settings ?: return@setContent
+            val dark = ready.appearance.isDark(isSystemInDarkTheme())
+            SideEffect {
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+                firstThemeReady = true
+            }
+            TimetableTheme(colorTheme = ready.colorTheme, darkTheme = dark) {
                 RequestNotificationPermission()
                 AppNavHost()
                 // 启动自动检查更新（默认关，开启后每天限一次）：发现新版且未忽略才弹

@@ -11,10 +11,7 @@ import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.LocalSize
-import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
-import androidx.glance.appwidget.action.actionStartActivity
-import androidx.glance.appwidget.background
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.SizeMode
@@ -24,14 +21,13 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
-import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import androidx.glance.unit.ColorProvider
 import com.balsam.timetable.data.db.CourseWithLessons
 import com.balsam.timetable.data.model.DAY_LABELS
 import com.balsam.timetable.data.model.WeekLogic
@@ -103,7 +99,7 @@ class WeekWidget : GlanceAppWidget() {
         val openIntent = Intent(context, MainActivity::class.java)
         provideContent {
             val views by Widgets.views.collectAsState()
-            GlanceTheme(colors = widgetColors(views.theme)) {
+            GlanceTheme(colors = widgetColors(views.theme, views.appearance)) {
                 val data = views.week ?: WeekData("数据加载失败", null, errorText = "数据加载失败，点这里重试")
                 Content(data, openIntent)
             }
@@ -112,14 +108,7 @@ class WeekWidget : GlanceAppWidget() {
 
     @Composable
     private fun Content(data: WeekData, openIntent: Intent) {
-        Column(
-            GlanceModifier
-                .fillMaxSize()
-                .padding(11.dp)
-                .background(GlanceTheme.colors.surface)
-                .cornerRadius(20.dp)
-                .clickable(onClick = actionStartActivity(openIntent)),
-        ) {
+        WidgetGlassPanel(openIntent, 11.dp, 20.dp) {
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     data.weekLabel,
@@ -154,7 +143,7 @@ class WeekWidget : GlanceAppWidget() {
                 Row(GlanceModifier.defaultWeight().fillMaxWidth()) {
                     // 七列加六个 Spacer 会超出 Glance 的十子项上限，改用列内留白。
                     data.days.forEach { day ->
-                        Box(GlanceModifier.defaultWeight().padding(horizontal = 2.dp)) {
+                        Box(GlanceModifier.defaultWeight().fillMaxHeight().padding(horizontal = 2.dp)) {
                             DayColumnContent(day, data.todayDow, LocalSize.current.height.value)
                         }
                     }
@@ -172,67 +161,74 @@ class WeekWidget : GlanceAppWidget() {
         val isToday = day.dow == todayDow
         val colBg = if (isToday) GlanceTheme.colors.primaryContainer else GlanceTheme.colors.surfaceVariant
         val headerColor = if (isToday) GlanceTheme.colors.onPrimaryContainer else GlanceTheme.colors.onSurfaceVariant
-        Column(
-            GlanceModifier.fillMaxWidth()
-                .background(colBg)
+        Box(
+            GlanceModifier.fillMaxWidth().fillMaxHeight()
+                .background(if (isToday) GlanceTheme.colors.primary else GlanceTheme.colors.outline)
                 .cornerRadius(10.dp)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .padding(1.dp),
         ) {
-            Text(
-                day.label,
-                style = TextStyle(
-                    fontSize = 10.sp,
-                    fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
-                    color = headerColor,
-                ),
-                maxLines = 1,
-            )
-            when {
-                day.offDay -> Text(
-                    "休",
-                    style = TextStyle(fontSize = 10.sp, color = GlanceTheme.colors.onSurfaceVariant),
+            Column(
+                GlanceModifier.fillMaxWidth().fillMaxHeight()
+                    .background(colBg)
+                    .cornerRadius(9.dp)
+                    .padding(horizontal = 3.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    day.label,
+                    style = TextStyle(
+                        fontSize = 10.sp,
+                        fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
+                        color = headerColor,
+                    ),
                     maxLines = 1,
                 )
-                day.entries.isEmpty() -> Text(
-                    "—",
-                    style = TextStyle(fontSize = 10.sp, color = GlanceTheme.colors.onSurfaceVariant),
-                    maxLines = 1,
-                )
-                else -> {
-                    val capacity = maxEntriesFor(widgetHeightDp)
-                    day.entries.take(capacity).forEach { e ->
-                        Column(GlanceModifier.padding(top = 3.dp)) {
-                            Text(
-                                e.name,
-                                style = TextStyle(
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = GlanceTheme.colors.onSurface,
-                                ),
-                                maxLines = 2,
-                            )
-                            if (e.location.isNotBlank()) {
+                when {
+                    day.offDay -> Text(
+                        "休",
+                        style = TextStyle(fontSize = 10.sp, color = headerColor),
+                        maxLines = 1,
+                    )
+                    day.entries.isEmpty() -> Text(
+                        "—",
+                        style = TextStyle(fontSize = 10.sp, color = headerColor),
+                        maxLines = 1,
+                    )
+                    else -> {
+                        val capacity = maxEntriesFor(widgetHeightDp)
+                        day.entries.take(capacity).forEach { e ->
+                            Column(GlanceModifier.padding(top = 3.dp)) {
                                 Text(
-                                    e.location,
+                                    e.name,
                                     style = TextStyle(
-                                        fontSize = 9.sp,
-                                        color = GlanceTheme.colors.onSurfaceVariant,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (isToday) GlanceTheme.colors.onPrimaryContainer else GlanceTheme.colors.onSurface,
                                     ),
-                                    maxLines = 1,
+                                    maxLines = 2,
                                 )
+                                if (e.location.isNotBlank()) {
+                                    Text(
+                                        e.location,
+                                        style = TextStyle(
+                                            fontSize = 9.sp,
+                                            color = headerColor,
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
-                    }
-                    if (day.entries.size > capacity) {
-                        Spacer(GlanceModifier.height(2.dp))
-                        Text(
-                            "+${day.entries.size - capacity}",
-                            style = TextStyle(
-                                fontSize = 9.sp,
-                                color = ColorProvider(GlanceTheme.colors.primary.getColor(androidx.glance.LocalContext.current)),
-                            ),
-                            maxLines = 1,
-                        )
+                        if (day.entries.size > capacity) {
+                            Spacer(GlanceModifier.height(2.dp))
+                            Text(
+                                "+${day.entries.size - capacity}",
+                                style = TextStyle(
+                                    fontSize = 9.sp,
+                                    color = if (isToday) GlanceTheme.colors.onPrimaryContainer else GlanceTheme.colors.primary,
+                                ),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

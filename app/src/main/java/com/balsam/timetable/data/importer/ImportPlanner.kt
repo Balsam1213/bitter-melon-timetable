@@ -116,7 +116,7 @@ object ImportPlanner {
     fun validate(e: ParsedEntry, totalWeeks: Int): String? {
         if (e.name.isBlank()) return REASON_NO_NAME
         if (e.dayOfWeek !in 1..7) return REASON_BAD_DAY
-        if (e.startSlot < 1 || e.endSlot < e.startSlot) return REASON_BAD_SLOT
+        if (e.startSlot < 1 || e.endSlot < e.startSlot || e.endSlot > 99) return REASON_BAD_SLOT
         if (e.weeks.isEmpty()) return REASON_WEEKS_EMPTY
         if (totalWeeks > 0 && e.weeks.none { it <= totalWeeks }) return REASON_WEEKS_OUT_OF_RANGE
         return null

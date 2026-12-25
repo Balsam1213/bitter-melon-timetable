@@ -28,7 +28,7 @@ enum class TextScale(val label: String) {
 
 /** 预设应用主题（默认兰紫；不做任意取色）。档位名统一两字，保证设置页 chips 排版均衡 */
 enum class ColorTheme(val label: String) {
-    PURPLE("兰紫"), BLUE("靛蓝"), GREEN("松绿"), PINK("玫粉");
+    PURPLE("兰紫"), BLUE("靛蓝"), GREEN("松绿"), PINK("玫粉"), RED("朱红");
 
     companion object {
         fun from(s: String?): ColorTheme = entries.firstOrNull { it.name == s } ?: PURPLE
@@ -41,6 +41,20 @@ enum class HomeViewMode {
 
     companion object {
         fun from(s: String?): HomeViewMode = entries.firstOrNull { it.name == s } ?: TODAY
+    }
+}
+
+enum class Appearance(val label: String) {
+    SYSTEM("跟随系统"), LIGHT("浅色"), DARK("深色");
+
+    fun isDark(systemDark: Boolean): Boolean = when (this) {
+        SYSTEM -> systemDark
+        LIGHT -> false
+        DARK -> true
+    }
+
+    companion object {
+        fun from(stored: String?): Appearance = entries.firstOrNull { it.name == stored } ?: SYSTEM
     }
 }
 
@@ -76,4 +90,5 @@ data class AppSettings(
     val homeViewMode: HomeViewMode = HomeViewMode.TODAY,
     /** 自动检查更新；默认关（联网由你主动触发，开启后才有每日一次匿名检查） */
     val updateAutoCheck: Boolean = false,
+    val appearance: Appearance = Appearance.SYSTEM,
 )

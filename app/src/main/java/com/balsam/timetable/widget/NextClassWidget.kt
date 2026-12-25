@@ -11,23 +11,11 @@ import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.LocalSize
-import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
-import androidx.glance.appwidget.action.actionStartActivity
-import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.SizeMode
-import androidx.glance.background
-import androidx.glance.layout.Alignment
-import androidx.glance.layout.Box
-import androidx.glance.layout.Column
-import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
-import androidx.glance.layout.fillMaxSize
-import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
-import androidx.glance.layout.padding
-import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -48,7 +36,7 @@ class NextClassWidget : GlanceAppWidget() {
         val openIntent = Intent(context, MainActivity::class.java)
         provideContent {
             val views by Widgets.views.collectAsState()
-            GlanceTheme(colors = widgetColors(views.theme)) {
+            GlanceTheme(colors = widgetColors(views.theme, views.appearance)) {
                 val data = views.next ?: NextClassData(NextClassState.NO_CLASS, "数据加载失败", "点这里重试", "", "", "")
                 Content(data, openIntent)
             }
@@ -68,14 +56,7 @@ class NextClassWidget : GlanceAppWidget() {
     /** 大尺寸（≥2 格高）：课程名与倒计时为主视觉，弹性空间放在中段 */
     @Composable
     private fun LargeContent(data: NextClassData, openIntent: Intent) {
-        Column(
-            GlanceModifier
-                .fillMaxSize()
-                .padding(16.dp)
-                .background(GlanceTheme.colors.surface)
-                .cornerRadius(20.dp)
-                .clickable(onClick = actionStartActivity(openIntent)),
-        ) {
+        WidgetGlassPanel(openIntent, 16.dp, 20.dp) {
             Text(
                 data.header,
                 style = TextStyle(
@@ -129,14 +110,7 @@ class NextClassWidget : GlanceAppWidget() {
     /** 紧凑尺寸（约 1 格高）：只保留课程名与开课时间，字号比完整版小一档 */
     @Composable
     private fun CompactContent(data: NextClassData, openIntent: Intent) {
-        Column(
-            GlanceModifier
-                .fillMaxSize()
-                .padding(10.dp)
-                .background(GlanceTheme.colors.surface)
-                .cornerRadius(16.dp)
-                .clickable(onClick = actionStartActivity(openIntent)),
-        ) {
+        WidgetGlassPanel(openIntent, 10.dp, 16.dp) {
             Text(
                 data.header,
                 style = TextStyle(fontSize = 11.sp, color = GlanceTheme.colors.primary),

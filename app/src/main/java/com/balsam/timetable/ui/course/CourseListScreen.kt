@@ -1,5 +1,11 @@
 package com.balsam.timetable.ui.course
 
+import com.balsam.timetable.ui.fadingEdges
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.TopAppBarDefaults
+import com.balsam.timetable.ui.scrollPageSafeArea
+import com.balsam.timetable.ui.ScrollGlassTopBar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -89,44 +95,52 @@ fun CourseListScreen(onBack: () -> Unit) {
     val query by vm.query.collectAsStateWithLifecycle()
     val totalWeeks = semester?.totalWeeks ?: 0
     var sheetCourseId by remember { mutableStateOf<Long?>(null) }
+    val listScroll = rememberLazyListState()
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("全部课程") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-            )
+            ScrollGlassTopBar {
+                TopAppBar(
+                    title = { Text("全部课程") },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = Color.Transparent,
+                    ),
+                )
+            }
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { vm.query.value = it },
-                singleLine = true,
-                placeholder = { Text("搜索课程 / 教师 / 地点") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-            )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().scrollPageSafeArea(padding)
+                .padding(horizontal = 16.dp).fadingEdges(listScroll),
+            state = listScroll,
+            contentPadding = PaddingValues(top = padding.calculateTopPadding()),
+        ) {
+            item(key = "course-search") {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { vm.query.value = it },
+                    singleLine = true,
+                    placeholder = { Text("搜索课程 / 教师 / 地点") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                )
+            }
             if (items.isEmpty()) {
-                Box(
-                    Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        if (query.isBlank()) "当前学期还没有课程" else "没有匹配「${query.trim()}」的课程",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                item(key = "empty-courses") {
+                    Box(Modifier.fillMaxWidth().fillParentMaxHeight(.65f), contentAlignment = Alignment.Center) {
+                        Text(
+                            if (query.isBlank()) "当前学期还没有课程" else "没有匹配「${query.trim()}」的课程",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             } else {
-                LazyColumn(
-                    Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                ) {
                 items(items, key = { it.course.id }) { cwl ->
                     Card(
                         Modifier
@@ -174,7 +188,6 @@ fun CourseListScreen(onBack: () -> Unit) {
                     }
                 }
             }
-        }
         }
     }
 

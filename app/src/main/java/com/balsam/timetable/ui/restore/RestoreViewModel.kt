@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -48,19 +49,21 @@ class RestoreViewModel : ViewModel() {
     /** 扫描备份目录 + 目标学期列表（进入页面与返回列表时调用） */
     fun refresh() {
         viewModelScope.launch {
-            _ui.value = _ui.value.copy(loading = true, error = null)
+            _ui.update { it.copy(loading = true, error = null) }
             val metas = AutoBackup.listBackupMetas(Graph.appContext)
             val semesters = repo.semesters().first().sortedWith(
                 compareByDescending<Semester> { it.isCurrent }.thenByDescending { it.startDate },
             )
             val current = semesters.firstOrNull { it.isCurrent } ?: semesters.firstOrNull()
             // copy 而非整包替换：init 的异步扫描若晚于 select/pickFile 完成，不能把已选中的备份冲掉
-            _ui.value = _ui.value.copy(
-                loading = false,
-                backups = metas,
-                semesters = semesters,
-                targetId = _ui.value.targetId ?: current?.id,
-            )
+            _ui.update { state ->
+                state.copy(
+                    loading = false,
+                    backups = metas,
+                    semesters = semesters,
+                    targetId = state.targetId ?: current?.id,
+                )
+            }
         }
     }
 
@@ -70,7 +73,7 @@ class RestoreViewModel : ViewModel() {
             _ui.value = _ui.value.copy(error = meta.parseError ?: "备份文件无效")
             return
         }
-        _ui.value = _ui.value.copy(selected = meta, error = null, result = null, info = null)
+        _ui.update { it.copy(selected = meta, error = null, result = null, info = null) }
     }
 
     /** 从任意位置选择 JSON 文件（跨设备场景：微信/网盘传来的备份） */

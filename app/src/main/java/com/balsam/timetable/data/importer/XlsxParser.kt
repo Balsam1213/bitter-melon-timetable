@@ -8,46 +8,47 @@ import java.util.zip.ZipInputStream
 
 /**
  * 轻量 .xlsx 解析：xlsx 本质是 zip + XML，不引入 Apache POI（太重）。
- * 解析 sharedStrings.xml 与第一个 worksheet，输出行列文本网格，交给 RowMapper。
+ * 解析 sharedStrings.xml 与各个 worksheet，输出行列文本网格，交给 RowMapper。
  */
 object XlsxParser {
 
-    fun parse(bytes: ByteArray): List<List<String>> {
+    fun parse(bytes: ByteArray): List<List<String>> = sheets(bytes).values.first()
+
+    fun sheets(bytes: ByteArray): Map<String, List<List<String>>> = tables(bytes).mapValues { it.value.rows }
+
+    fun tables(bytes: ByteArray): Map<String, ExcelTable> {
+        val parts = sortedMapOf<String, ByteArray>()
+        var shared: List<String> = emptyList()
+        var remaining = 32 * 1024 * 1024
         ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
-            var shared: List<String> = emptyList()
-            var firstSheet: ByteArray? = null
-            var namedSheet1: ByteArray? = null
             var entry = zis.nextEntry
             while (entry != null) {
+                val data = readEntry(zis, remaining)
+                remaining -= data.size
                 when {
-                    entry.name == "xl/sharedStrings.xml" ->
-                        shared = parseSharedStrings(readEntry(zis))
-
-                    entry.name.startsWith("xl/worksheets/") && entry.name.endsWith(".xml") -> {
-                        val data = readEntry(zis)
-                        if (entry.name == "xl/worksheets/sheet1.xml") namedSheet1 = data
-                        else if (firstSheet == null) firstSheet = data
-                    }
+                    entry.name == "xl/sharedStrings.xml" -> shared = parseSharedStrings(data)
+                    entry.name.startsWith("xl/worksheets/") && entry.name.endsWith(".xml") ->
+                        parts[entry.name.substringAfterLast('/').removeSuffix(".xml")] = data
                 }
                 zis.closeEntry()
                 entry = zis.nextEntry
             }
-            val sheet = namedSheet1 ?: firstSheet ?: throw IllegalArgumentException("不是有效的 Excel(.xlsx) 文件")
-            // 坏 XML（XmlPullParserException）会带英文技术细节，翻译成用户可读的中文
-            return try {
-                parseSheet(sheet, shared)
-            } catch (e: org.xmlpull.v1.XmlPullParserException) {
-                throw IllegalArgumentException("表格内容损坏，无法读取该 .xlsx 文件；请在 Office / WPS 中重新导出", e)
-            }
+        }
+        require(parts.isNotEmpty()) { "不是有效的 Excel(.xlsx) 文件" }
+        return try {
+            parts.mapValues { parseSheet(it.value, shared) }
+        } catch (e: org.xmlpull.v1.XmlPullParserException) {
+            throw IllegalArgumentException("表格内容损坏，无法读取该 .xlsx 文件；请在 Office / WPS 中重新导出", e)
         }
     }
 
-    private fun readEntry(zis: ZipInputStream): ByteArray {
+    private fun readEntry(zis: ZipInputStream, remaining: Int): ByteArray {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(8192)
         while (true) {
             val n = zis.read(buf)
             if (n < 0) break
+            require(out.size() + n <= remaining) { "工作簿过大，请单独导出课表页" }
             out.write(buf, 0, n)
         }
         return out.toByteArray()
@@ -79,7 +80,10 @@ object XlsxParser {
 
     // currentRow 在行边界整体替换是流式解析的自然写法；XML 事件分派分支多是解析器的固有形态
     @Suppress("DoubleMutabilityForCollection", "CyclomaticComplexMethod")
-    private fun parseSheet(data: ByteArray, shared: List<String>): List<List<String>> {
+    private fun parseSheet(data: ByteArray, shared: List<String>): ExcelTable {
+        val sourceRows = mutableListOf<Int>()
+        val verticalEnds = mutableMapOf<Pair<Int, Int>, Int>()
+        var rowNumber = 0
         val rows = mutableListOf<List<String>>()
         var currentRow = mutableListOf<String>()
         val parser = XmlPullParserFactory.newInstance().newPullParser()
@@ -95,7 +99,11 @@ object XlsxParser {
         while (event != XmlPullParser.END_DOCUMENT) {
             when (event) {
                 XmlPullParser.START_TAG -> when (parser.name) {
-                    "row" -> currentRow = mutableListOf()
+                    "row" -> {
+                        rowNumber = parser.getAttributeValue(null, "r")?.toIntOrNull() ?: (rowNumber + 1)
+                        currentRow = mutableListOf()
+                    }
+                    "mergeCell" -> recordVerticalEnd(parser.getAttributeValue(null, "ref"), verticalEnds)
                     "c" -> {
                         cellRef = parser.getAttributeValue(null, "r") ?: ""
                         cellType = parser.getAttributeValue(null, "t") ?: ""
@@ -112,6 +120,7 @@ object XlsxParser {
                     "is" -> inIs = false
                     "c" -> {
                         val idx = columnIndex(cellRef)
+                        require(idx in 0..1023) { "工作表列数过多，请删除空白列" }
                         while (currentRow.size < idx) currentRow.add("")
                         val text = when (cellType) {
                             "s" -> shared.getOrNull(value.toString().toIntOrNull() ?: -1).orEmpty()
@@ -119,12 +128,25 @@ object XlsxParser {
                         }
                         currentRow.add(text.trim())
                     }
-                    "row" -> rows.add(currentRow.toList())
+                    "row" -> if (currentRow.any { it.isNotBlank() }) {
+                        rows.add(currentRow.toList())
+                        sourceRows.add(rowNumber)
+                    }
                 }
             }
             event = parser.next()
         }
-        return rows.filter { r -> r.any { it.isNotBlank() } }
+        return ExcelTable(rows, SheetGeometry(sourceRows, verticalEnds))
+    }
+
+    private val verticalRef = Regex("""([A-Z]{1,3})([1-9]\d{0,6}):\1([1-9]\d{0,6})""")
+
+    private fun recordVerticalEnd(ref: String?, into: MutableMap<Pair<Int, Int>, Int>) {
+        val match = verticalRef.matchEntire(ref.orEmpty()) ?: return
+        val (col, first, last) = match.destructured
+        val start = first.toInt()
+        val end = last.toInt()
+        if (end > start) into[start to columnIndex(col)] = end
     }
 
     /** "A1"→0，"B3"→1，"AA1"→26 */
