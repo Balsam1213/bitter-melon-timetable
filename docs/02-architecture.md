@@ -7,7 +7,7 @@
 | 层 | 选型 |
 |---|---|
 | 语言 | Kotlin，Java 11 兼容 |
-| UI | Jetpack Compose + Material 3（预设四主题，默认兰紫，不用动态取色） |
+| UI | Jetpack Compose + Material 3（五种强调配色与独立三档外观，默认兰紫/跟随系统，不用动态取色） |
 | 架构 | 单模块 `:app`，MVVM（Screen + ViewModel + Repository），`Graph.kt` 手写 DI，无 Hilt |
 | 数据 | Room（`timetable.db`，version 4）+ DataStore Preferences（`settings`） |
 | 小组件 | Glance 1.2（今日课程、本周课程、下一节课） |
@@ -26,23 +26,22 @@ app/src/main/java/com/balsam/timetable/
 ├── Graph.kt                  # 全局依赖容器；repository.onDataChanged 统一触发重排提醒+Widgets.updateAll
 ├── data/
 │   ├── db/        Entities / Daos / AppDatabase（Room，Flow + suspend 双份 DAO）
-│   ├── model/     Types(枚举/调色板/AppSettings/HomeViewMode) / WeekLogic(周次与冲突) / WeeksCodec(周次集合编解码与标签) / HolidayLogic(节假日差集与解析) / SemesterDefaults(学期默认值口径) / TodayLogic(今日视图三态与倒计时)
+│   ├── model/     Types(枚举/调色板/AppSettings/HomeViewMode/Appearance) / DailySchedule(历史、今日、未来单日排课) / WeekLogic(周次与冲突) / WeeksCodec(周次集合编解码与标签) / HolidayLogic(节假日差集与解析) / SemesterDefaults(学期默认值口径) / TodayLogic(今日视图三态与倒计时)
 │   ├── repo/      TimetableRepository(课程/学期/节次/导入合并/导出/恢复) / SettingsRepository(设置+节假日存储)
 │   ├── holiday/   HolidaySyncClient（holiday-cn 联网拉取，镜像 URL 全 https 常量）
 │   ├── update/    UpdateChecker（GitHub Releases 检查更新：版本比较/解析/ABI 选包纯函数 + 匿名 GET，URL 全 https 常量）
-│   │              静态分析：detekt 2.0.0-alpha.6 门禁（config/detekt/detekt.yml，CI 与 lint 同级）
-│   ├── update/    UpdateChecker（GitHub Releases 检查更新：版本比较/解析/ABI 选包纯函数 + 匿名 GET，URL 全 https 常量）
 │   ├── backup/    AutoBackup（每日备份 Worker + MediaStore 读写与滚动清理 + 恢复前快照）/ BackupValidator（备份 JSON 校验）
 │   ├── html/      HtmlTimetableParser（教务网选课页 → 导入模型）
-│   └── importer/  XlsxParser / TextParsers(CSV,JSON) / OcrParser / ImportPlanner(校验/去重/冲突/入库计划) / ImportModels
+│   └── importer/  XlsxParser / SpreadsheetGrid（周网格及教务清单） / TextParsers(CSV,TSV,JSON) / OcrParser / ImportPlanner(校验/去重/冲突/入库计划) / ImportModels
 ├── remind/        ReminderPlanner(排课决策纯函数) / ReminderScheduler(取数+排闹钟) / AlarmReceiver / BootReceiver / Notifier
 ├── ui/
 │   ├── MainActivity(+MainViewModel) / AppNavHost（11 条路由：home / onboarding / course / courses / slots / semesters / settings / holidays / import / webimport / restore；起始路由按「未完成引导且无学期」动态决定）
 │   ├── timetable/ TimetableScreen(骨架+今日/本周分段切换) / TodayHome(今日视图：状态卡+节次时间轴) / TimetableGrid+LessonCard(网格) / GridMetrics(字号与行高度量) / SemesterSwitchDialog / ShareImageSheet
+│   ├── Glass.kt / GlassOptics.kt（悬浮玻璃与降级）、ScrollPageInsets.kt、TimetableMotion.kt（选择底片、页面过渡）
 │   ├── course/    CourseEditScreen(表单) / CourseEditSheet(弹层+详情) / CourseEditFormParts / CourseListScreen(搜索)
 │   ├── importflow/ webimport/ semester/ slots/ settings/ holidays/ restore/ onboarding/
 │   ├── components/Common.kt（表单小组件）+ WeeksPicker
-│   └── theme/     Theme.kt(四主题×浅深配色) / HolidayBadgeColors.kt（徽章语义色）
+│   └── theme/     Theme.kt(五种强调色×浅深配色) / HolidayBadgeColors.kt（徽章语义色）
 └── widget/        TodayWidget / WeekWidget / NextClassWidget(下一节课，闹钟定点翻面) / WidgetRefreshScheduler+Receiver(自续链) / WidgetColors(应用主题→Glance 色板) / Widgets.updateAll(统一刷新入口)
 ```
 
@@ -53,7 +52,7 @@ app/src/main/java/com/balsam/timetable/
 - `courses`：学期、名称、教师、`colorArgb`、备注、`reminderMode`（GLOBAL/OFF，字符串存枚举名）
 - `lessons`：课程 id、`dayOfWeek` 1-7（**周一=1..周日=7，java.time 约定**）、节次区间、**`weeks` 周次集合单列**（升序逗号分隔 "1,2,...,8,11"，编解码见 `WeeksCodec`；v1.1 及以前是「区间+每周/单周/双周」三列，v4 迁移展开）、地点（地点在 Lesson 级）
 - 无 ForeignKey，级联删除在 Repository 手工实现；schema 历史存档在 `app/schemas/`
-- v1.7.3 继续使用 Room v4。三项候选索引未稳定达到读写门槛，详见[对照数据和复测命令](../devlog/2026-12-21.md)。
+- v1.8.0 继续使用 Room v4。三项候选索引未稳定达到读写门槛，详见[对照数据和复测命令](../devlog/2026-12-21.md)。
 - **导入侧规则**：超出已有节次数的课程自动按 45 分钟顺延补行；周次超出学期总周数的部分在入库时收敛（`TimetableRepository`）
 
 ## 4. 核心机制
@@ -88,7 +87,7 @@ app/src/main/java/com/balsam/timetable/
 - `Widgets.views` 用进程内 StateFlow 通知活跃的 Glance 会话，组件更新请求唤起其他实例。系统添加、周期更新、调整大小及移除最后一个同类组件会使旧结果失效。进程重启后首次展示重新加载。下一节课内容和翻面时刻来自同一次扫描，无翻面需求则取消旧闹钟。
 
 ### 4.5 导入管线
-所有来源（xlsx/CSV/JSON/OCR/教务网）解析成统一导入模型（`ParsedEntry`，v1.2 起周次为集合）→ `ImportScreen` 预览（逐条勾选可编辑，周次编辑用 `WeeksPicker`，**无效条目由 `ImportPlanner.validate`（公开纯函数）逐条红字标注并默认不勾选**；**条目间时间冲突由 `ImportPlanner.conflictsAmong` 琥珀色标注——同天 + 节次相交 + 周次相交，仅提示不拦截**）→ **`ImportPlanner` 统一校验（星期/节次/周次）、周次收敛、与已有课程完全重复的条目跳过** → `TimetableRepository` 在 `db.withTransaction` 事务里执行入库，返回 `ImportResult`（新增/跳过重复/无效条目），完成反馈逐项展示。**无学期时导入先弹「先建个学期」确认窗（`pendingNewSemester`，预填可改）再入库，不静默拍开学日期**。新导入方式只需实现「来源 → 导入模型」的解析器。解析异常统一经 `friendlyParseError` 翻译成中文。JSON 备份为 v2 双写格式（weeks 为主 + 旧区间字段推导），旧版本 App 可导入。
+所有来源（xlsx/CSV/TSV/PDF/JSON/OCR/教务网）解析成统一导入模型（`ParsedEntry`，v1.2 起周次为集合）→ `ImportScreen` 预览（逐条勾选可编辑，周次编辑用 `WeeksPicker`，**无效条目由 `ImportPlanner.validate`（公开纯函数）逐条红字标注并默认不勾选**；**条目间时间冲突由 `ImportPlanner.conflictsAmong` 琥珀色标注——同天 + 节次相交 + 周次相交，仅提示不拦截**）→ **`ImportPlanner` 统一校验（星期/节次/周次）、周次收敛、与已有课程完全重复的条目跳过** → `TimetableRepository` 在 `db.withTransaction` 事务里执行入库，返回 `ImportResult`（新增/跳过重复/无效条目），完成反馈逐项展示。**无学期时导入先弹「先建个学期」确认窗（`pendingNewSemester`，预填可改）再入库，不静默拍开学日期**。多表 XLSX 先选工作表；网格/清单解析保留合并结构，列识别失败可手动对应。PDF 经 Android PdfRenderer 按所选页面本地 OCR；表格和截图同样走预览确认。模板在 `app/src/main/assets/templates/`（清单 CSV/XLSX、周网格 XLSX，各有空白和示例）。新导入方式继续转成统一导入模型。解析异常统一经 `friendlyParseError` 翻译成中文。JSON 备份为 v2 双写格式（weeks 为主 + 旧区间字段推导），旧版本 App 可导入。
 
 **首启向导（`ui/onboarding/`，v1.5）**：`AppNavHost` 起始路由按「`onboarding_done` 未落 **且** 无任何学期」进向导（自愈：已有学期/标记直接进 HOME）。三步——创建学期（`SemesterDefaults` 统一预填口径：名称按月份推学年学期、开学日=本周一、20 周）→ 选导入方式（复用 ImportScreen/教务网/恢复页，从导入返回时课程数 > 0 自动进就绪页）→ 就绪页（提醒开关引导）。完成或跳过落 `onboarding_done`。学期默认值原为 `ImportViewModel`/`SemesterScreen` 各一份私有实现，已收敛到 `SemesterDefaults`。
 
@@ -98,10 +97,10 @@ app/src/main/java/com/balsam/timetable/
 Canvas 自绘当前查看周（1080 宽浅色长图、重叠课左右分栏、文字色按底色亮度自适应，**文字上对齐**）；经 FileProvider（`cache/share/`）走系统分享，MediaStore 保存相册（API 29+）。入口在课表页 ⋮ 菜单，弹层 `skipPartiallyExpanded` 打开即全展开。**排版与配色固定**，不随字号/紧凑/主题设置变化。
 
 ### 4.7 显示设置（`GridMetrics` + `Theme.kt`，v1.3）
-- 设置项存 DataStore（`text_scale` / `compact_grid` / `color_theme`），枚举字符串名 + `from()` 兜底
+- 设置项存 DataStore（`text_scale` / `compact_grid` / `color_theme` / `appearance_mode`），枚举字符串名 + `from()` 兜底
 - `GridMetrics.of(TextScale, compact)` 集中生成网格行高与字号：字号档位影响文字（小 10/标准 12/大 14sp 基准），紧凑只压行高（×0.82）与留白，两者正交；WeekContent 的 layout `remember` 必须以 metrics 为 key
-- 主题每档浅/深两套 7 角色配色（primary 系 + secondary 系，其余 Material3 默认）；`TimetableTheme(colorTheme)` 在 MainActivity 最外层应用，`MainViewModel` 暴露 settings（首帧默认紫，加载后切换）
-- 课程色板、节假日徽章语义色和分享图独立配色。Glance 小组件跟随应用主题。
+- 五种强调配色各有浅/深色板。`Appearance` 在 DataStore 持久化，未知值回到 SYSTEM；MainActivity 等待初次设置加载后，应用有效外观、正文色与系统栏图标，避免首帧错误色板。
+- 课程色板、节假日徽章语义色和分享图独立配色。Glance 小组件跟随应用主题及外观；固定浅/深时两套 ColorProviders 采用相同配色，跟随系统则按系统显示。周、日页面各使用真实 `HorizontalPager`，相邻预览与拖动连续；`TimetableMotion.kt` 统一顶部/底栏底片与短距离页面过渡。
 
 ### 4.8 自动备份与从备份恢复（`data/backup/`，v1.3 备份 / v1.5 恢复）
 

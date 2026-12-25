@@ -4,15 +4,16 @@
 
 ## 1. 发版前检查
 
-1. **版本号**：`app/build.gradle.kts` 的 `versionCode`（+1）与 `versionName`（如 `1.5`）。
+1. **版本号**：`app/build.gradle.kts` 的 `versionCode`（高于所有已公开正式与预览版；v1.7.3-preview.1 用过 14，v1.8.0 正式版用 15）与 `versionName`（如 `1.8.0`）。
 2. **CHANGELOG**：`devlog/CHANGELOG.md` 补对应版本条目。
-3. **需求/架构文档**：行为有变时同步 `docs/01-requirements.md`、`docs/02-architecture.md`。
+3. **项目文档与截图**：需求、架构、设计、用户手册和双语 README 同步；截图必须真实运行、仅用虚构课程数据。
 4. **质量门禁**（本机全部通过再继续）：
    - `./gradlew :app:lintDebug` —— 错误零容忍
    - `./gradlew :app:detektMain` —— 静态分析门禁
    - `./gradlew :app:testDebugUnitTest` —— 全绿
+   - `./gradlew :app:connectedDebugAndroidTest` —— 独立模拟器实际交互回归
    - 涉及 DB 迁移的版本：先装上一版 release APK → 覆盖升级 → 核对数据完好（模拟器 `timetable_test` AVD）
-5. **正式签名**。GitHub Actions 从仓库 Secrets 还原正式密钥。手工构建时使用仓库根目录的 `keystore.properties`（含 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`，不入库）。发布产物须通过正式签名校验。
+5. **正式签名**。GitHub Actions 从仓库 Secrets 还原正式密钥。手工构建时使用仓库根目录的 `keystore.properties`（含 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`，不入库）。本机无正式配置时，回退 debug 签名只用于测试；现有 CI workflow_dispatch 同样不会使用正式密钥。不得将 debug 签名产物称为正式包。发布产物须通过正式签名校验，并与前版证书指纹一致。
 6. **构建**：`./gradlew :app:assembleRelease`，产物在 `app/build/outputs/apk/release/`：
    - `app-arm64-v8a-release.apk`、`app-armeabi-v7a-release.apk`、`app-x86_64-release.apk`、`app-x86-release.apk`、`app-universal-release.apk`
    - 发 4 个：arm64-v8a / armeabi-v7a / x86_64 / universal（x86 直链在 README 下载表中未列，避免 404 误导）。
@@ -34,7 +35,7 @@ gh secret set ANDROID_KEY_PASSWORD   < <(grep -oP '^keyPassword=\K.*' keystore.p
 **发版流程**：
 
 1. 确认第 1 节的版本号 / CHANGELOG / 文档已就绪，提交并推送 main。
-2. 打 tag 并推送：`git tag v{versionName} && git push origin v{versionName}`。
+2. 确认授权正式公开发布后打 tag 并推送（此举自动触发发版）：`git tag v{versionName} && git push origin v{versionName}`。
 3. `.github/workflows/release.yml` 校验标签与版本号，从 Secrets 还原正式签名，运行 Lint、Detekt 和单测，构建 Release 并核对 APK 与密钥库的证书指纹。发布说明来自 CHANGELOG 和双语安装、升级说明模板。通过后上传并发布四个 APK（arm64-v8a、armeabi-v7a、x86_64、universal）。
 4. 发布后确认 Actions 通过、README 的四个 APK 下载链接可访问，并确认 Release 页含安装与升级说明。
 

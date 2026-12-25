@@ -9,7 +9,7 @@
 
 ```bash
 ./gradlew :app:assembleDebug        # 调试包（全架构），产物在 app/build/outputs/apk/debug/
-./gradlew :app:assembleRelease      # 发布包（R8 + 资源压缩 + ABI 拆分，debug 签名可直接安装）
+./gradlew :app:assembleRelease      # 发布构建（R8 + 资源压缩 + ABI 拆分）；只有正式签名产物可发布
 ./gradlew :app:testDebugUnitTest    # 单元测试
 ```
 
@@ -17,10 +17,10 @@
 
 ## 2. 版本规范
 
-- 版本在 `app/build.gradle.kts`：`versionName`（如 `1.1`）+ `versionCode`（每次发版 +1）
+- 版本在 `app/build.gradle.kts`：`versionName`（如 `1.1`）+ `versionCode`（需高于所有已公开正式版与预览版）
 - 设置页「关于」读 `BuildConfig.VERSION_NAME` 自动显示，**禁止在 UI 硬编码版本号**
 - 版本节奏：一个小版本聚焦一个主题（v1.1 = 节假日/调休）；改动范围见 `devlog/TODO.md`
-- **正式签名**：release 优先根目录 `keystore.properties`（已 gitignore）指向的 keystore；文件缺失回退 debug 签名并打警告。v1.4 起换正式签名，旧版（debug 签名）覆盖安装前需先卸载
+- **正式签名**：release 优先根目录 `keystore.properties`（已 gitignore）指向的 keystore；文件缺失回退 debug 签名并打警告，仅供测试，不可用于正式分发。v1.4 起换正式签名，旧版（debug 签名）覆盖安装前需先卸载
 
 ## 3. 迭代流程（每个功能/每轮改动）
 
@@ -28,8 +28,8 @@
 2. **数据层优先**：实体/Repository/纯逻辑函数先行；涉及 `WeekLogic`/`HolidayLogic`/解析器必须**先写或更新单测**
 3. **UI 层**：对照 `docs/03-design-guidelines.md`（配色、组件、文案口径）
 4. **联动检查**：任何影响课表数据的改动，确认提醒重排与小组件刷新仍走 `onDataChanged` 链路
-5. **验证**：`assembleDebug` + `testDebugUnitTest` 全绿；涉及 UI 的在模拟器冒烟（节假日改动的必查项：日历标记、调休周几映射、课表徽章、小组件）
-6. **文档收尾**：更新 `devlog/`（当天日期文件 + TODO + CHANGELOG）与受影响的 README/docs
+5. **验证**：`assembleDebug` + `testDebugUnitTest` + `lintDebug` + `detektMain` 全绿；涉及 UI 的在模拟器冒烟（节假日改动的必查项：日历标记、调休周几映射、课表徽章、小组件）
+6. **文档收尾**：更新 `devlog/`（当天日期文件 + TODO + CHANGELOG）与受影响的 README/docs；新版截图用独立模拟器、虚构课程、真实应用，不用概念图冒充成品
 7. **提交**：中文提交信息，首行一句话概括，正文列要点（参照 git log 现有风格）
 
 ## 4. 提交与分支
@@ -51,6 +51,6 @@
 - [ ] `versionCode` +1、`versionName` 更新，`devlog/CHANGELOG.md` 补条目
 - [ ] `assembleRelease` 成功，产物可安装启动；`apksigner verify --print-certs` 确认是正式签名
 - [ ] keystore 与 `keystore.properties` 密码已异地备份（丢失后无法再发更新）
-- [ ] 两份 README（英文默认 + 中文）同步更新功能描述与已知限制
+- [ ] 两份 README（英文默认 + 中文）同步更新真实截图、功能描述与已知限制
 - [ ] Room 结构若变更：迁移在旧版本数据上验证过（装旧版 → 升级 → 校验）
 - [ ] 通知/提醒路径真机或模拟器走一遍（含重启重排）

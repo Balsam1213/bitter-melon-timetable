@@ -1,13 +1,13 @@
 [English](README.md) | **简体中文**
 
 <div align="center">
-  <img src="design/app-icon-source.png" width="96" alt="苦瓜课表图标" />
+  <img src="assets/app-icon.png" width="96" alt="苦瓜课表图标" />
 
   # 苦瓜课表
 
   **本地优先的安卓课程表 · 无账号 · 课前提醒 · 桌面小组件**
 
-  导入一次课表，即可查看、编辑课程并在课前收到提醒。无需注册登录，课表数据保存在你自己的设备上；仅教务网导入与节假日同步按需联网（可选开启的「自动检查更新」默认关闭，开启后每天至多一次匿名检查）。
+  导入一次课表，即可查看、编辑课程并在课前收到提醒。无需注册登录，课表数据保存在你自己的设备上；仅教务网导入、公开节假日同步及可选匿名更新检查需要联网（自动检查更新默认关闭）。
 
   [![Release](https://img.shields.io/github/v/release/Balsam1213/bitter-melon-timetable)](https://github.com/Balsam1213/bitter-melon-timetable/releases/latest)
   [![CI](https://github.com/Balsam1213/bitter-melon-timetable/actions/workflows/ci.yml/badge.svg)](https://github.com/Balsam1213/bitter-melon-timetable/actions/workflows/ci.yml)
@@ -23,12 +23,18 @@
 
 <table align="center">
   <tr>
-    <td align="center"><img src="assets/screenshot-today.png" width="200" alt="今日视图" /><br /><sub><b>今日视图</b>（上课中高亮 + 倒计时）</sub></td>
-    <td align="center"><img src="assets/screenshot-week-light.png" width="200" alt="周课表视图" /><br /><sub><b>周课表</b>（自动计算周次）</sub></td>
+    <td align="center"><img src="assets/screenshot-today.png" width="200" alt="今日视图" /><br /><sub><b>今日视图</b>（每日状态 + 时间轴）</sub></td>
+    <td align="center"><img src="assets/screenshot-week-light.png" width="200" alt="周课表视图" /><br /><sub><b>周课表</b>（浅色外观）</sub></td>
+    <td align="center"><img src="assets/screenshot-week-dark.png" width="200" alt="深色周课表" /><br /><sub><b>周课表</b>（深色外观）</sub></td>
+  </tr>
+  <tr>
     <td align="center"><img src="assets/screenshot-course-editor.png" width="200" alt="课程编辑" /><br /><sub><b>课程编辑</b>（任意周次集合）</sub></td>
-    <td align="center"><img src="assets/screenshot-settings.png" width="200" alt="设置" /><br /><sub><b>设置</b>（提醒 / 节假日 / 主题 / 备份恢复）</sub></td>
+    <td align="center"><img src="assets/screenshot-settings.png" width="200" alt="设置" /><br /><sub><b>设置</b>（外观模式 / 强调配色）</sub></td>
+    <td align="center"><img src="assets/screenshot-import.png" width="200" alt="导入模板" /><br /><sub><b>导入</b>（模板与预览）</sub></td>
   </tr>
 </table>
+
+以上均为新版 Android 应用实际运行截图，课程为虚构演示数据。
 
 ## 📥 下载安装
 
@@ -46,12 +52,12 @@
 
 ## ✨ 功能特性
 
-- **今日 / 本周双视图** — 首页默认今日视图：状态卡给出当前课与下一节倒计时 + 全天节次时间轴（进行中高亮）；「本周」为周课表，左右滑动切周、下拉跳周、今天高亮；周末列可开关。
+- **今日 / 本周双视图** — 首页默认今日视图：状态卡给出当前课与下一节倒计时 + 全天节次时间轴（进行中高亮）；左右滑动切换日期、日期选择与回今天；「本周」为周课表，拖动期间可预览相邻周，支持周次选择、快捷上一周/下一周与回本周；周末列可开关。
 
 - **五种导入方式** — 全部先进入预览确认再写入：有问题的条目会红字标注原因并默认不勾选，修改后仍可勾选导入。
-  - Excel (.xlsx) / CSV 文件（UTF-8 / GBK 编码均可）
+  - Excel (.xlsx)、CSV/TSV（UTF-8/GBK）、PDF（本地分页识别）；支持选课清单和周网格、多工作表/页选择及手动对应列
   - JSON 备份文件（本应用导出的格式）
-  - 课表截图离线识别（ML Kit 中文 OCR，识别模型内置 APK，不联网）
+  - 课表截图和照片离线识别（ML Kit 中文 OCR，识别模型内置 APK，不联网）
   - 手动添加
   - 教务网导入（需联网）
 
@@ -68,20 +74,20 @@
 
 - **节假日与调休** — 日历式管理（设置 → 节假日 → 日历管理）：放假日标「休」（红），当天不发提醒；调休上班日标「班」，按你指定的周几课表提醒（默认按当天星期）。数据按国务院 2026 年安排预置（含 6 天调休上班日），联网时自动同步最新官方安排（holiday-cn 数据源，次年安排公布后自动补全）；手动改动过的日期永不被同步覆盖。
 
-- **桌面小组件** — 「今日课程」：今日课程列表、正在上的课高亮、点击进入 App，法定放假日显示「今天放假」，调休上班日按指定周几显示；「本周课程」（约 4×3）：一天一列的本周概览，今天列高亮，列数跟随「显示周末」设置；「下一节课」（v1.6）：课程名、地点、开课/下课时间与倒计时，课程结束/开课时刻自动翻面。课表或应用主题变化时，三个组件一起刷新。切换「显示周末」后，周组件会在五列和七列之间切换。
+- **桌面小组件** — 「今日课程」：今日课程列表、正在上的课高亮、点击进入 App，法定放假日显示「今天放假」，调休上班日按指定周几显示；「本周课程」（约 4×3）：一天一列的本周概览，今天列高亮，列数跟随「显示周末」设置；「下一节课」（v1.6）：课程名、地点、开课/下课时间与倒计时，课程结束/开课时刻自动翻面。三个组件跟随所选强调配色与外观模式，以适配 Android 桌面小组件的轻透风格展示；课表或应用主题变化时一起刷新。切换「显示周末」后，周组件会在五列和七列之间切换。
 
-- **学期与节次** — 多学期管理（开学日期决定周次、总周数、设为当前 / 归档 / 删除），新学期可复制旧学期节次；每节课的起止时间自由编辑、增删，适配不同学校作息。
+- **学期与节次** — 多学期管理（开学日期决定周次、总周数、设为当前 / 归档 / 删除 / 自定义排序与确认取消），新学期可复制旧学期节次；每节课的起止时间自由编辑、增删，适配不同学校作息。
 
 - **备份与恢复** — 每天自动把当前学期备份为 JSON 到「文档 / 苦瓜课表」（保留最近 7 份），可在设置中关闭或立即备份，备份状态可见（成功时间 / 失败红字）；「从备份恢复」自动扫描备份目录并展示备份时间、学期与数据量，支持**合并恢复**（并入现有学期）与**完整恢复**（替换目标学期，执行前自动创建当前数据快照防误操作），也可选择任意位置的 JSON 文件用于换机迁移；课表可一键渲染为图片保存或分享。
 
-- **显示与个性化** — 课表字号三档（与系统字体缩放叠加）；紧凑模式只压行高、不缩字号；应用主题四选一（兰紫 / 靛蓝 / 松绿 / 玫粉）即时切换；深色模式跟随系统。
+- **显示与个性化** — 课表字号三档（与系统字体缩放叠加）；紧凑模式只压行高、不缩字号；五种强调配色（兰紫 / 靛蓝 / 松绿 / 玫粉 / 朱红）即时切换；独立三档外观（跟随系统 / 浅色 / 深色）并保存选择。悬浮玻璃风格控件、紧凑顶栏及顺滑的今日/本周、底栏过渡突出课表；较旧 Android 系统降级为轻透磨砂效果，并非原生 iOS Liquid Glass。
 
 - **检查更新（v1.7）** — 设置 → 关于可随时手动检查新版本；「自动检查更新」**默认关闭**，开启后启动时每天至多一次匿名检查 GitHub Releases，发现新版弹应用内对话框（下载安装包 / 查看更新说明 / 忽略此版本），下载交给系统浏览器按设备架构直选安装包，不内置 APK 下载。
 
 ## 🚀 快速上手
 
 1. 首次启动会进入三步向导：**创建学期**（学期名称 / 开学日期 / 总周数已按今天日期预填，可改）→ **选择导入方式** → **进入课表并开启提醒**；任意一步都可以跳过，之后随时在设置中调整。
-2. Excel / CSV 导入模板见 [模板/课程表导入模板.csv](模板/课程表导入模板.csv)，JSON 格式见 [模板/课程表示例.json](模板/课程表示例.json)。
+2. 「导入 → 预览与保存导入模板」可选带多条示例/空白的选课清单（XLSX/CSV）、周课表（XLSX）模板；原 CSV 模板见 [模板/课程表导入模板.csv](模板/课程表导入模板.csv)，JSON 格式见 [模板/课程表示例.json](模板/课程表示例.json)。
 3. 在「节次时间」里核对本校每节课的起止时间（内置一套常用模板，可自由增删改）。
 4. 提醒设置在「设置」中；单门课程可在课程编辑页单独关闭提醒。
 5. 换机 / 重装：新设备上把备份 JSON 传过来，在「设置 → 从备份恢复」里选择文件即可，支持合并或完整恢复。
@@ -107,6 +113,8 @@
   - `./gradlew :app:assembleRelease` — 发布包（R8 混淆 + 资源压缩 + ABI 拆分）
   - `./gradlew :app:testDebugUnitTest` — 单元测试
   - `./gradlew :app:lintDebug` — Lint 检查
+  - `./gradlew :app:detektMain` — 静态分析
+  - `./gradlew :app:connectedDebugAndroidTest` — 设备 UI 回归
 - 发布签名：优先读取仓库根目录的 `keystore.properties`（含 `storeFile` / `storePassword` / `keyAlias` / `keyPassword`）。该文件与 keystore 均不入仓库，请自行生成并妥善备份；文件缺失时回退 debug 签名（仅限本地调试，不可用于发版）。
 - 若工作区路径包含非 ASCII 字符，AGP 会要求开启 `android.overridePathCheck=true`（本仓库已默认开启）。
 
@@ -118,7 +126,7 @@
 | 数据 | Room（本地数据库 `timetable.db`）· DataStore |
 | 后台 | WorkManager（每日自动备份）· 精确闹钟（课前提醒） |
 | 小组件 | Glance（今日课程 / 本周课程 / 下一节课） |
-| 识别 / 解析 | ML Kit 中文文字识别（离线模型内置）· Jsoup（教务网页面解析） |
+| 识别 / 解析 | ML Kit 中文文字识别（离线模型内置）· Android PDF 渲染 · XLSX 网格/清单解析 · Jsoup（教务网页面解析） |
 | 工程 | Gradle version catalog · Lint 和 Detekt · 单元测试覆盖解析与提醒核心逻辑 |
 
 ## 📂 项目文档
